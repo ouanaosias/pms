@@ -1,5 +1,33 @@
 ﻿# Runbook de Observabilidade — PMS (MVP Programa 2027)
 
+## 5xx burn
+
+### Sintoma
+Alerta `PmsHighErrorRateBurnFast` ativo quando a taxa de respostas `5xx` ultrapassa 5% em 5 minutos.
+
+### Triagem
+1. Filtrar logs estruturados JSON por `event="http_request_completed"` e `status_code>=500`.
+2. Correlacionar via `request_id` (`x-request-id`) e `tenant_id`.
+3. Verificar disponibilidade de PostgreSQL, Redis e MinIO/S3 via `GET /health`.
+
+## Latency p95
+
+### Sintoma
+Alerta `PmsHighLatencyP95` ativo quando o p95 de `http_request_duration_ms_bucket` excede 500ms em 10 minutos.
+
+### Triagem
+1. Filtrar logs JSON por `event="dependency_slow"` para identificar o gargalo (`postgres`, `redis`, `s3`).
+2. Analisar spans OpenTelemetry (quando `OTEL_EXPORTER_OTLP_ENDPOINT` estiver ativo).
+
+## Deps
+
+### Sintoma
+Alerta `PmsDependencyErrorsHigh` ativo quando `dependency_calls_total{status="error"}` excede 0.1/s.
+
+### Triagem
+1. Filtrar logs JSON por `event="dependency_error"` e verificar `dependency` e `operation`.
+2. Confirmar saúde dos containers/serviços externos e credenciais (`DATABASE_URL`, `REDIS_URL`, `S3_*`).
+
 ## Falhas de login e bloqueios lab_draft
 
 ### Métricas e rótulos de baixa cardinalidade

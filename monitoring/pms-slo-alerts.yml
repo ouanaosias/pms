@@ -1,4 +1,44 @@
 ﻿groups:
+  - name: pms-mvp-slo
+    rules:
+      - alert: PmsHighErrorRateBurnFast
+        expr: |
+          (
+            sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: p2027-pms
+        annotations:
+          summary: "Taxa elevada de erros 5xx na API PMS"
+          description: "A proporção de respostas 5xx excedeu 5% durante 5 minutos."
+          runbook_url: "docs/runbooks/observability.md#5xx-burn"
+
+      - alert: PmsHighLatencyP95
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_ms_bucket[5m])) by (le)) > 500
+        for: 10m
+        labels:
+          severity: warning
+          service: p2027-pms
+        annotations:
+          summary: "Latência p95 elevada na API PMS"
+          description: "O percentil 95 de duração HTTP excedeu 500ms durante 10 minutos."
+          runbook_url: "docs/runbooks/observability.md#latency-p95"
+
+      - alert: PmsDependencyErrorsHigh
+        expr: sum(rate(dependency_calls_total{status="error"}[5m])) by (dependency, operation) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          service: p2027-pms
+        annotations:
+          summary: "Erros elevados na dependência {{ $labels.dependency }} ({{ $labels.operation }})"
+          description: "A taxa de falhas em dependências excedeu 0.1/s durante 5 minutos."
+          runbook_url: "docs/runbooks/observability.md#deps"
+
   - name: pms-security-guardrails
     rules:
       - alert: PmsAuthLoginFailuresSpike
