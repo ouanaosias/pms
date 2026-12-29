@@ -11,6 +11,18 @@ env:
   DATA_BOUNDARY: sandbox_lab
   AI_MOCK_MODE: "true"
   DATABASE_URL: postgresql://p2027_app:ci_only_password@localhost:5432/p2027_ci
+  REDIS_URL: redis://127.0.0.1:6379/0
+  MINIO_ENDPOINT: http://127.0.0.1:9000
+  MINIO_PORT: "9000"
+  MINIO_USE_SSL: "false"
+  MINIO_ACCESS_KEY: minio_ci_admin
+  MINIO_SECRET_KEY: ci_only_minio_secret
+  MINIO_BUCKET: p2027-pms-dev
+  S3_ENDPOINT: http://127.0.0.1:9000
+  S3_ACCESS_KEY: minio_ci_admin
+  S3_SECRET_KEY: ci_only_minio_secret
+  S3_BUCKET: p2027-pms-dev
+  S3_FORCE_PATH_STYLE: "true"
 
 jobs:
   secret-scan:
@@ -44,17 +56,76 @@ jobs:
           --health-timeout=5s
           --health-retries=10
 
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      minio:
+        image: minio/minio:latest
+        env:
+          MINIO_ROOT_USER: minio_ci_admin
+          MINIO_ROOT_PASSWORD: ci_only_minio_secret
+        ports:
+          - 9000:9000
+          - 9001:9001
+        options: >-
+          --health-cmd="curl -f http://localhost:9000/minio/health/live || exit 1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+        # Nota: GitHub Actions services não suportam 'command:' diretamente;
+        # o serviço é arrancado com os argumentos padrão abaixo ou via step.
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Aplicar migrações de referência
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Garantir MinIO acessível e criar bucket de CI
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_reference_tables.sql
+          if ! curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null; then
+            echo "MinIO service indisponível; iniciando container com server /data..."
+            docker run -d --name p2027-minio-ci \
+              -e MINIO_ROOT_USER="${MINIO_ACCESS_KEY}" \
+              -e MINIO_ROOT_PASSWORD="${MINIO_SECRET_KEY}" \
+              -p 9000:9000 -p 9001:9001 \
+              minio/minio:latest server /data --console-address ":9001"
+            for i in $(seq 1 30); do
+              curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null && break
+              sleep 1
+            done
+          fi
+          curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null
+          docker run --rm --network host \
+            -e MC_HOST_local="http://${MINIO_ACCESS_KEY}:${MINIO_SECRET_KEY}@127.0.0.1:9000" \
+            --entrypoint /bin/sh minio/mc \
+            -c "mc mb --ignore-existing local/${MINIO_BUCKET}"
+
+      - name: Aplicar migrações (001–003)
+        run: |
+          for f in db/migrations/*.sql; do
+            echo "Applying $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
 
       - name: Aplicar seed determinístico (sandbox_lab) e validar idempotência
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/001_sandbox_reference_seed.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/001_sandbox_reference_seed.sql
+          for pass in 1 2; do
+            for f in db/seeds/*.sql; do
+              echo "Applying (pass $pass) $f"
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+            done
+          done
 
       - name: Validar constraints multi-país, multi-língua e multi-moeda (ISO 4217)
         run: |
@@ -89,17 +160,35 @@ jobs:
           END $$;
           SQL
 
-      - name: Executar migrações de domínio, build e suíte de guardrails
+      - name: Instalar dependências, build e testes de guardrails
+        env:
+          APP_ENV: test
+          JWT_SECRET: ci_only_jwt_secret
         run: |
-          if [ -f package.json ]; then
-            npm ci
-            npm run db:migrate
-            npm run db:seed:sandbox
-            npm run build
-            npm run test:rbac
-            npm run test:lab-draft-guard
-            npm run test:portfolio-integrity
-            npm run test:i18n-multicurrency
-          else
-            echo "Aviso: package.json ainda não existe."
-          fi
+          npm ci
+          npm run build
+          npm run test:rbac
+          npm run test:lab-draft-guard
+          npm run test:portfolio-integrity
+          npm run test:i18n-multicurrency
+
+      - name: Executar testes E2E (test:api)
+        env:
+          APP_ENV: test
+          JWT_SECRET: ci_only_jwt_secret
+          API_BASE_URL: http://127.0.0.1:3000
+        run: |
+          node dist/server.js &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf "${API_BASE_URL}/health" >/dev/null; then
+              echo "Servidor saudável em ${API_BASE_URL}"
+              break
+            fi
+            sleep 1
+          done
+
+          curl -sf "${API_BASE_URL}/health" >/dev/null
+          npm run test:api
