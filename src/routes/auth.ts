@@ -1,8 +1,7 @@
 import type http from "node:http";
 import bcrypt from "bcryptjs";
-import jwt, { type SignOptions } from "jsonwebtoken";
+import { revokeToken, signAccessToken } from "../auth.js";
 import { pgPool } from "../clients.js";
-import { config } from "../config.js";
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
   res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
@@ -34,6 +33,23 @@ export async function handleAuthRoute(
   res: http.ServerResponse,
   url: URL,
 ): Promise<boolean> {
+  if (req.method === "POST" && url.pathname === "/auth/logout") {
+    const authHeader = req.headers.authorization;
+    const bearer = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+    const token = bearer?.toLowerCase().startsWith("bearer ") ? bearer.slice(7).trim() : "";
+    if (!token) {
+      sendJson(res, 401, { error: "Unauthorized" });
+      return true;
+    }
+    const revoked = await revokeToken(token);
+    if (!revoked) {
+      sendJson(res, 401, { error: "Unauthorized" });
+      return true;
+    }
+    sendJson(res, 200, { status: "revoked" });
+    return true;
+  }
+
   if (req.method !== "POST" || url.pathname !== "/auth/login") {
     return false;
   }
@@ -74,10 +90,7 @@ export async function handleAuthRoute(
       preferred_locale: user.preferred_locale,
     };
 
-    const signOptions: SignOptions = {
-      expiresIn: config.jwt.expiresIn as SignOptions["expiresIn"],
-    };
-    const token = jwt.sign(payload, config.jwt.secret, signOptions);
+    const token = signAccessToken(payload);
 
     sendJson(res, 200, {
       token,

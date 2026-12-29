@@ -13,6 +13,7 @@
     "test:lab-draft-guard": "tsx src/tests/guardrails/lab-draft-guard.test.ts",
     "test:portfolio-integrity": "tsx src/tests/guardrails/portfolio-integrity.test.ts",
     "test:i18n-multicurrency": "tsx src/tests/guardrails/i18n-multicurrency.test.ts",
+    "test:jwt-rotation": "tsx src/tests/guardrails/jwt-rotation.test.ts",
     "test:api": "tsx src/tests/e2e/api.test.ts"
   },
   "dependencies": {
