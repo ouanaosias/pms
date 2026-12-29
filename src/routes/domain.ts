@@ -1,6 +1,7 @@
 import type http from "node:http";
 import { getAuthUser, hasPermission } from "../auth.js";
 import { pgPool } from "../clients.js";
+import { recordLabDraftBlock } from "../observability/http.js";
 import {
   createLabDraftSchema,
   createPortfolioSchema,
@@ -244,6 +245,7 @@ export async function handleDomainRoute(
     const approveMatch = pathname.match(/^\/api\/v1\/lab-drafts\/([^/]+)\/approve$/);
     if (req.method === "POST" && approveMatch) {
       if (!(await hasPermission(user.id, "lab_draft:approve"))) {
+        recordLabDraftBlock("forbidden");
         sendJson(res, 403, { error: "Forbidden", detail: "Sem permissão lab_draft:approve" });
         return true;
       }

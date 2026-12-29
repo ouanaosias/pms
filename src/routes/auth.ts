@@ -2,6 +2,7 @@ import type http from "node:http";
 import bcrypt from "bcryptjs";
 import { revokeToken, signAccessToken } from "../auth.js";
 import { pgPool } from "../clients.js";
+import { recordAuthLoginFailure } from "../observability/http.js";
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
   res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
@@ -60,6 +61,7 @@ export async function handleAuthRoute(
     const password = String(body.password ?? "");
 
     if (!email || !password) {
+      recordAuthLoginFailure("missing_fields");
       sendJson(res, 400, { error: "Bad Request", detail: "email e password são obrigatórios." });
       return true;
     }
@@ -73,12 +75,14 @@ export async function handleAuthRoute(
 
     const user = result.rows[0];
     if (!user || !user.is_active || !user.password_hash) {
+      recordAuthLoginFailure("inactive_or_missing");
       sendJson(res, 401, { error: "Unauthorized", detail: "Credenciais inválidas." });
       return true;
     }
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
+      recordAuthLoginFailure("invalid_credentials");
       sendJson(res, 401, { error: "Unauthorized", detail: "Credenciais inválidas." });
       return true;
     }

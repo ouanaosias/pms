@@ -7,10 +7,22 @@ const DURATION_BUCKETS_MS = [10, 25, 50, 100, 250, 500, 1000, 2500];
 
 const httpRequestsTotal = new Map<string, number>();
 const guardrailDenialsTotal = new Map<string, number>();
+const authLoginFailuresTotal = new Map<string, number>();
+const labDraftBlocksTotal = new Map<string, number>();
 const durationBuckets = new Map<number, number>(DURATION_BUCKETS_MS.map((b) => [b, 0]));
 let durationInf = 0;
 let durationSum = 0;
 let durationCount = 0;
+
+export function recordAuthLoginFailure(
+  reason: "missing_fields" | "invalid_credentials" | "inactive_or_missing",
+) {
+  authLoginFailuresTotal.set(reason, (authLoginFailuresTotal.get(reason) ?? 0) + 1);
+}
+
+export function recordLabDraftBlock(reason: "forbidden" | "constraint_violation") {
+  labDraftBlocksTotal.set(reason, (labDraftBlocksTotal.get(reason) ?? 0) + 1);
+}
 
 function normalizeRoute(pathname: string): string {
   return pathname
@@ -68,6 +80,22 @@ export function renderPrometheusMetrics(): string {
   for (const [key, value] of guardrailDenialsTotal.entries()) {
     const [route, status] = key.split("|");
     lines.push(`guardrail_denials_total{route="${route}",status_code="${status}"} ${value}`);
+  }
+
+  lines.push(
+    "# HELP auth_login_failures_total Total de falhas em POST /auth/login.",
+    "# TYPE auth_login_failures_total counter",
+  );
+  for (const [reason, value] of authLoginFailuresTotal.entries()) {
+    lines.push(`auth_login_failures_total{reason="${reason}"} ${value}`);
+  }
+
+  lines.push(
+    "# HELP lab_draft_blocks_total Total de bloqueios em operações de lab_draft.",
+    "# TYPE lab_draft_blocks_total counter",
+  );
+  for (const [reason, value] of labDraftBlocksTotal.entries()) {
+    lines.push(`lab_draft_blocks_total{reason="${reason}"} ${value}`);
   }
 
   lines.push(...getDependencyMetricsLines());

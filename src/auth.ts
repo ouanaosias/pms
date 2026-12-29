@@ -110,7 +110,7 @@ export async function getAuthUser(req: http.IncomingMessage): Promise<AuthUser |
     );
     const user = result.rows[0] ?? null;
     if (user) {
-      setContextActor({ user_id: user.id });
+      setContextActor({ user_id: user.id, tenant_id: user.country_code });
     }
     return user;
   }
