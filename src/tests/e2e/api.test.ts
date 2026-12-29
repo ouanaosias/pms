@@ -269,4 +269,139 @@ const hAnalyst = {
   }
 }
 
+// 8. POST /api/v1/lab-drafts/:id/transition — máquina de estados, RBAC, 409 e x-request-id
+{
+  const createRes = await fetch(`${BASE_URL}/api/v1/lab-drafts`, {
+    method: "POST",
+    headers: hAnalyst,
+    body: JSON.stringify({
+      title: "Draft E2E Machine",
+      currency_code: "MZN",
+      locale_code: "pt-MZ",
+      payload: { e2e: true },
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const created = (await createRes.json()) as { data: { id: string; version: number; status: string } };
+  const draftId = created.data.id;
+  assert.equal(created.data.status, "draft");
+
+  // Transição inválida: draft -> promoted (admin tem permissão, mas máquina bloqueia -> 422)
+  const rid422 = "e2e-draft-422";
+  const invalidRes = await fetch(`${BASE_URL}/api/v1/lab-drafts/${draftId}/transition`, {
+    method: "POST",
+    headers: { ...hAdmin, "x-request-id": rid422 },
+    body: JSON.stringify({ status: "promoted", expectedVersion: created.data.version }),
+  });
+  assert.equal(invalidRes.status, 422);
+  assert.equal(invalidRes.headers.get("x-request-id"), rid422);
+
+  // RBAC: analyst tenta aprovar -> 403
+  const rid403 = "e2e-draft-403";
+  const forbiddenRes = await fetch(`${BASE_URL}/api/v1/lab-drafts/${draftId}/transition`, {
+    method: "POST",
+    headers: { ...hAnalyst, "x-request-id": rid403 },
+    body: JSON.stringify({ status: "approved", expectedVersion: created.data.version }),
+  });
+  assert.equal(forbiddenRes.status, 403);
+  assert.equal(forbiddenRes.headers.get("x-request-id"), rid403);
+
+  // Conflito de versão: expectedVersion desatualizada -> 409
+  const rid409 = "e2e-draft-409";
+  const conflictRes = await fetch(`${BASE_URL}/api/v1/lab-drafts/${draftId}/transition`, {
+    method: "POST",
+    headers: { ...hAnalyst, "x-request-id": rid409 },
+    body: JSON.stringify({ status: "in_review", expectedVersion: created.data.version + 99 }),
+  });
+  assert.equal(conflictRes.status, 409);
+  assert.equal(conflictRes.headers.get("x-request-id"), rid409);
+
+  // Transição válida: draft -> in_review -> approved (com artefacto no MinIO)
+  const t1 = await fetch(`${BASE_URL}/api/v1/lab-drafts/${draftId}/transition`, {
+    method: "POST",
+    headers: hAnalyst,
+    body: JSON.stringify({ status: "in_review", expectedVersion: created.data.version }),
+  });
+  assert.equal(t1.status, 200);
+  const t1Body = (await t1.json()) as { data: { status: string; version: number } };
+  assert.equal(t1Body.data.status, "in_review");
+  assert.equal(t1Body.data.version, created.data.version + 1);
+
+  const t2 = await fetch(`${BASE_URL}/api/v1/lab-drafts/${draftId}/transition`, {
+    method: "POST",
+    headers: hAdmin,
+    body: JSON.stringify({
+      status: "approved",
+      expectedVersion: t1Body.data.version,
+      artifact: {
+        key: `drafts/${draftId}.json`,
+        content: JSON.stringify({ draftId, status: "approved" }),
+        contentType: "application/json",
+      },
+    }),
+  });
+  assert.equal(t2.status, 200);
+  const t2Body = (await t2.json()) as { data: { status: string; version: number; storage_key: string } };
+  assert.equal(t2Body.data.status, "approved");
+  assert.equal(t2Body.data.storage_key, `drafts/${draftId}.json`);
+}
+
+// 9. Auth login failures, POST /auth/logout e revogação JTI no Redis
+{
+  // missing_fields -> 400 + x-request-id
+  const ridMissing = "e2e-login-missing";
+  const missingRes = await fetch(`${BASE_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-request-id": ridMissing },
+    body: JSON.stringify({ email: "admin@p2027.local" }),
+  });
+  assert.equal(missingRes.status, 400);
+  assert.equal(missingRes.headers.get("x-request-id"), ridMissing);
+
+  // inactive_or_missing -> 401 + x-request-id
+  const ridUnknown = "e2e-login-unknown";
+  const unknownRes = await fetch(`${BASE_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-request-id": ridUnknown },
+    body: JSON.stringify({ email: "naoexiste@p2027.local", password: SANDBOX_PASSWORD }),
+  });
+  assert.equal(unknownRes.status, 401);
+  assert.equal(unknownRes.headers.get("x-request-id"), ridUnknown);
+
+  // invalid_credentials -> 401 + x-request-id
+  const ridBadPwd = "e2e-login-badpwd";
+  const badPwdRes = await fetch(`${BASE_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-request-id": ridBadPwd },
+    body: JSON.stringify({ email: "admin@p2027.local", password: "wrong_password" }),
+  });
+  assert.equal(badPwdRes.status, 401);
+  assert.equal(badPwdRes.headers.get("x-request-id"), ridBadPwd);
+
+  // Logout + rejeição imediata do token revogado + repetição sem 5xx
+  const freshToken = await login("admin@p2027.local", SANDBOX_PASSWORD);
+  const ridLogout = "e2e-logout-1";
+  const logoutRes = await fetch(`${BASE_URL}/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${freshToken}`, "x-request-id": ridLogout },
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal(logoutRes.headers.get("x-request-id"), ridLogout);
+
+  // Reutilização imediata do token revogado em GET /portfolios -> 401
+  const ridRevoked = "e2e-portfolios-revoked";
+  const reuseRes = await fetch(`${BASE_URL}/portfolios`, {
+    headers: { Authorization: `Bearer ${freshToken}`, "x-request-id": ridRevoked },
+  });
+  assert.equal(reuseRes.status, 401);
+  assert.equal(reuseRes.headers.get("x-request-id"), ridRevoked);
+
+  // Logout repetido não deve causar 5xx
+  const repeatLogout = await fetch(`${BASE_URL}/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${freshToken}` },
+  });
+  assert.equal(repeatLogout.status, 401);
+}
+
 console.log("[test:api] OK — todos os fluxos HTTP (JWT + RBAC + CRUD + MinIO) passaram.");

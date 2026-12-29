@@ -1,6 +1,14 @@
 import type http from "node:http";
 import { getAuthUser, hasPermission } from "../auth.js";
 import { pgPool } from "../clients.js";
+import {
+  canTransition,
+  checkOptimisticVersion,
+  isTerminalStatus,
+  persistDraftArtifactWithRollback,
+  requiredPermissionForTransition,
+  type LabDraftStatus,
+} from "../domain/lab-drafts.js";
 import { recordLabDraftBlock } from "../observability/http.js";
 import {
   createLabDraftSchema,
@@ -239,6 +247,105 @@ export async function handleDomainRoute(
         ],
       );
       sendJson(res, 201, { data: result.rows[0] });
+      return true;
+    }
+
+    const transitionMatch = pathname.match(/^\/api\/v1\/lab-drafts\/([^/]+)\/transition$/);
+    if (req.method === "POST" && transitionMatch) {
+      const draftId = transitionMatch[1];
+      const body = await readJsonBody(req);
+      const targetStatus = String(body.status ?? "") as LabDraftStatus;
+      const validStatuses: LabDraftStatus[] = ["draft", "in_review", "approved", "rejected", "promoted"];
+
+      if (!validStatuses.includes(targetStatus)) {
+        sendJson(res, 400, {
+          error: "Validation Error",
+          detail: `status inválido. Permitidos: ${validStatuses.join(", ")}`,
+        });
+        return true;
+      }
+
+      const requiredPerm = requiredPermissionForTransition(targetStatus);
+      if (!(await hasPermission(user.id, requiredPerm))) {
+        recordLabDraftBlock("forbidden");
+        sendJson(res, 403, { error: "Forbidden", detail: `Sem permissão ${requiredPerm}` });
+        return true;
+      }
+
+      const currentRes = await pgPool.query<{
+        id: string;
+        status: LabDraftStatus;
+        version: number;
+      }>("SELECT id, status, version FROM lab_drafts WHERE id = $1", [draftId]);
+      const current = currentRes.rows[0];
+      if (!current) {
+        sendJson(res, 404, { error: "Not Found" });
+        return true;
+      }
+
+      if (body.expectedVersion !== undefined) {
+        const expected = Number(body.expectedVersion);
+        if (!Number.isInteger(expected) || expected < 1) {
+          sendJson(res, 400, { error: "Validation Error", detail: "expectedVersion deve ser inteiro >= 1." });
+          return true;
+        }
+        if (!checkOptimisticVersion(expected, current.version)) {
+          sendJson(res, 409, {
+            error: "Conflict",
+            detail: `Versão desatualizada: esperada=${expected}, atual=${current.version}`,
+            current_version: current.version,
+          });
+          return true;
+        }
+      }
+
+      if (isTerminalStatus(current.status) || !canTransition(current.status, targetStatus)) {
+        recordLabDraftBlock("constraint_violation");
+        sendJson(res, 422, {
+          error: "Unprocessable Entity",
+          detail: `Transição inválida: ${current.status} -> ${targetStatus}`,
+        });
+        return true;
+      }
+
+      const artifact = body.artifact as
+        | { key?: unknown; content?: unknown; contentType?: unknown }
+        | undefined;
+      const runUpdate = async (storageKey: string | null) => {
+        const isApprove = targetStatus === "approved";
+        const updated = await pgPool.query(
+          `UPDATE lab_drafts
+           SET status = $2,
+               version = version + 1,
+               storage_key = COALESCE($3, storage_key),
+               approved_by = CASE WHEN $4 THEN $5 ELSE approved_by END,
+               approved_at = CASE WHEN $4 THEN NOW() ELSE approved_at END,
+               updated_at = NOW()
+           WHERE id = $1 AND version = $6
+           RETURNING *`,
+          [draftId, targetStatus, storageKey, isApprove, user.id, current.version],
+        );
+        if (updated.rowCount === 0) {
+          return null;
+        }
+        return updated.rows[0];
+      };
+
+      const row =
+        artifact && typeof artifact.key === "string" && artifact.key.trim().length > 0
+          ? await persistDraftArtifactWithRollback(
+              artifact.key.trim(),
+              String(artifact.content ?? ""),
+              String(artifact.contentType ?? "application/json"),
+              () => runUpdate(artifact.key as string),
+            )
+          : await runUpdate(null);
+
+      if (!row) {
+        sendJson(res, 409, { error: "Conflict", detail: "Conflito concorrente ao atualizar draft." });
+        return true;
+      }
+      sendJson(res, 200, { data: row });
       return true;
     }
 
