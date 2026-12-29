@@ -11,6 +11,7 @@
     "db:seed:sandbox": "tsx src/scripts/db-run.ts seed",
     "test:rbac": "tsx src/tests/guardrails/rbac.test.ts",
     "test:lab-draft-guard": "tsx src/tests/guardrails/lab-draft-guard.test.ts",
+    "test:lab-draft-machine": "tsx src/tests/guardrails/lab-draft-machine.test.ts",
     "test:portfolio-integrity": "tsx src/tests/guardrails/portfolio-integrity.test.ts",
     "test:i18n-multicurrency": "tsx src/tests/guardrails/i18n-multicurrency.test.ts",
     "test:jwt-rotation": "tsx src/tests/guardrails/jwt-rotation.test.ts",
