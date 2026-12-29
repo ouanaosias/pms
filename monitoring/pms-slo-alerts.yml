@@ -1,50 +1,24 @@
 ﻿groups:
-  - name: pms-mvp-slo
+  - name: pms-security-guardrails
     rules:
-      - alert: PmsHighErrorRateBurnFast
-        expr: |
-          (
-            sum(rate(http_requests_total{status_class="5xx"}[5m]))
-            /
-            clamp_min(sum(rate(http_requests_total[5m])), 1e-9)
-          ) > 0.072
-          and
-          (
-            sum(rate(http_requests_total{status_class="5xx"}[1h]))
-            /
-            clamp_min(sum(rate(http_requests_total[1h])), 1e-9)
-          ) > 0.02
-        for: 2m
-        labels:
-          severity: page
-          service: pms-api
-        annotations:
-          summary: "Burn rate elevado de 5xx acima do SLO de 99.5%"
-          runbook: "docs/runbooks/observability.md#5xx-burn"
-
-      - alert: PmsPortfoliosLatencyP95High
-        expr: |
-          histogram_quantile(
-            0.95,
-            sum by (le) (
-              rate(http_request_duration_ms_bucket{route="/portfolios",method="GET"}[15m])
-            )
-          ) > 300
-        for: 10m
-        labels:
-          severity: ticket
-          service: pms-api
-        annotations:
-          summary: "Latencia p95 em GET /portfolios acima de 300 ms"
-          runbook: "docs/runbooks/observability.md#latency-p95"
-
-      - alert: PmsDependencyErrorsSustained
-        expr: |
-          sum by (dependency) (rate(dependency_calls_total{outcome="error"}[5m])) > 0.5
+      - alert: PmsAuthLoginFailuresSpike
+        expr: sum(rate(auth_login_failures_total[5m])) by (reason) > 0.5
         for: 5m
         labels:
-          severity: page
-          service: pms-api
+          severity: warning
+          service: p2027-pms
         annotations:
-          summary: "Falhas recorrentes numa dependencia (postgres/redis/s3)"
-          runbook: "docs/runbooks/observability.md#deps"
+          summary: "Pico sustentado de falhas em POST /auth/login ({{ $labels.reason }})"
+          description: "A taxa de auth_login_failures_total excedeu 0.5/s por 5 minutos."
+          runbook_url: "docs/runbooks/observability.md#falhas-de-login-e-bloqueios-lab_draft"
+
+      - alert: PmsLabDraftBlocksElevated
+        expr: sum(rate(lab_draft_blocks_total[5m])) by (reason) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+          service: p2027-pms
+        annotations:
+          summary: "Bloqueios elevados em operações lab_draft ({{ $labels.reason }})"
+          description: "A taxa de lab_draft_blocks_total excedeu 0.2/s por 5 minutos."
+          runbook_url: "docs/runbooks/observability.md#falhas-de-login-e-bloqueios-lab_draft"
