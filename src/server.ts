@@ -1,15 +1,43 @@
 import http from "node:http";
 import { checkHealth, pgPool, redisClient } from "./clients.js";
 import { config } from "./config.js";
+import { renderPrometheusMetrics, withObservability } from "./observability/http.js";
 import { handleApiRoute } from "./routes/api.js";
 import { handleAuthRoute } from "./routes/auth.js";
 import { handleDomainRoute } from "./routes/domain.js";
 import { handleFilesRoute } from "./routes/files.js";
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+const metricsToken = process.env.OBS_METRICS_TOKEN ?? "";
 
-  if (req.method === "GET" && url.pathname === "/health") {
+const server = http.createServer(
+  withObservability(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+
+    if (req.method === "GET" && url.pathname === "/metrics") {
+      if (!metricsToken) {
+        res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "Forbidden", detail: "OBS_METRICS_TOKEN não configurado." }));
+        return;
+      }
+      const authHeader = req.headers.authorization;
+      const bearer = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+      const tokenHeader = req.headers["x-metrics-token"];
+      const provided =
+        (Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader) ??
+        (bearer?.toLowerCase().startsWith("bearer ") ? bearer.slice(7).trim() : undefined);
+
+      if (provided !== metricsToken) {
+        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+
+      res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+      res.end(renderPrometheusMetrics());
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/health") {
     const result = await checkHealth();
     const statusCode = result.ok ? 200 : 503;
 
@@ -40,9 +68,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify({ error: "Not Found" }));
-});
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ error: "Not Found" }));
+  }),
+);
 
 server.listen(config.port, config.host, () => {
   console.log(`[p2027-pms] Listening on http://${config.host}:${config.port}`);

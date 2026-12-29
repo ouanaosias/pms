@@ -2,6 +2,7 @@ import { HeadBucketCommand, S3Client } from "@aws-sdk/client-s3";
 import pg from "pg";
 import { createClient } from "redis";
 import { config } from "./config.js";
+import { traceDependency } from "./observability/deps.js";
 
 export const pgPool = new pg.Pool({
   connectionString: config.databaseUrl,
@@ -54,7 +55,7 @@ export async function checkHealth(): Promise<{
 
 async function checkPostgres(): Promise<ServiceCheck> {
   try {
-    await pgPool.query("SELECT 1");
+    await traceDependency("postgres", "health_select_1", () => pgPool.query("SELECT 1"));
     return { status: "ok" };
   } catch (err) {
     return { status: "error", detail: err instanceof Error ? err.message : String(err) };
@@ -63,10 +64,12 @@ async function checkPostgres(): Promise<ServiceCheck> {
 
 async function checkRedis(): Promise<ServiceCheck> {
   try {
-    if (!redisClient.isOpen) {
-      await redisClient.connect();
-    }
-    const pong = await redisClient.ping();
+    const pong = await traceDependency("redis", "health_ping", async () => {
+      if (!redisClient.isOpen) {
+        await redisClient.connect();
+      }
+      return redisClient.ping();
+    });
     return pong === "PONG"
       ? { status: "ok" }
       : { status: "error", detail: `Unexpected PING response: ${pong}` };
@@ -77,7 +80,9 @@ async function checkRedis(): Promise<ServiceCheck> {
 
 async function checkMinio(): Promise<ServiceCheck> {
   try {
-    await s3Client.send(new HeadBucketCommand({ Bucket: config.s3.bucket }));
+    await traceDependency("s3", "health_head_bucket", () =>
+      s3Client.send(new HeadBucketCommand({ Bucket: config.s3.bucket })),
+    );
     return { status: "ok", detail: config.s3.bucket };
   } catch (err) {
     return { status: "error", detail: err instanceof Error ? err.message : String(err) };

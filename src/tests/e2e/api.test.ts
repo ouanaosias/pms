@@ -19,10 +19,14 @@ async function login(email: string, password: string): Promise<string> {
   return body.token;
 }
 
-// 1. Healthcheck
+// 1. Healthcheck + eco de x-request-id
 {
-  const res = await fetch(`${BASE_URL}/health`);
+  const reqId = "e2e-req-id-001";
+  const res = await fetch(`${BASE_URL}/health`, {
+    headers: { "x-request-id": reqId },
+  });
   assert.equal(res.status, 200, "/health deve responder 200");
+  assert.equal(res.headers.get("x-request-id"), reqId, "x-request-id deve ser ecoado na resposta");
   const body = (await res.json()) as { status: string };
   assert.equal(body.status, "ok");
 }

@@ -2,6 +2,8 @@ import type http from "node:http";
 import jwt from "jsonwebtoken";
 import { pgPool } from "./clients.js";
 import { config } from "./config.js";
+import { setContextActor } from "./observability/context.js";
+import { traceDependency } from "./observability/deps.js";
 
 export type AuthUser = {
   id: string;
@@ -34,13 +36,19 @@ export async function getAuthUser(req: http.IncomingMessage): Promise<AuthUser |
         return null;
       }
 
-      const result = await pgPool.query<AuthUser>(
-        `SELECT id, email, country_code, preferred_locale
-         FROM users
-         WHERE id = $1 AND is_active = TRUE`,
-        [payload.sub],
+      const result = await traceDependency("postgres", "auth_find_user", () =>
+        pgPool.query<AuthUser>(
+          `SELECT id, email, country_code, preferred_locale
+           FROM users
+           WHERE id = $1 AND is_active = TRUE`,
+          [payload.sub],
+        ),
       );
-      return result.rows[0] ?? null;
+      const user = result.rows[0] ?? null;
+      if (user) {
+        setContextActor({ user_id: user.id });
+      }
+      return user;
     } catch {
       return null;
     }

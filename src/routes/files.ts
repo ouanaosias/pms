@@ -3,6 +3,7 @@ import type http from "node:http";
 import { getAuthUser, hasPermission } from "../auth.js";
 import { s3Client } from "../clients.js";
 import { config } from "../config.js";
+import { traceDependency } from "../observability/deps.js";
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
   res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
@@ -54,13 +55,15 @@ export async function handleFilesRoute(
         return true;
       }
 
-      await s3Client.send(
-        new PutObjectCommand({
-          Bucket: config.s3.bucket,
-          Key: key,
-          Body: Buffer.from(content, "utf8"),
-          ContentType: contentType,
-        }),
+      await traceDependency("s3", "put_object", () =>
+        s3Client.send(
+          new PutObjectCommand({
+            Bucket: config.s3.bucket,
+            Key: key,
+            Body: Buffer.from(content, "utf8"),
+            ContentType: contentType,
+          }),
+        ),
       );
 
       sendJson(res, 201, {
@@ -79,11 +82,13 @@ export async function handleFilesRoute(
       }
 
       const key = decodeURIComponent(fileMatch[1]);
-      const obj = await s3Client.send(
-        new GetObjectCommand({
-          Bucket: config.s3.bucket,
-          Key: key,
-        }),
+      const obj = await traceDependency("s3", "get_object", () =>
+        s3Client.send(
+          new GetObjectCommand({
+            Bucket: config.s3.bucket,
+            Key: key,
+          }),
+        ),
       );
 
       const content = await obj.Body?.transformToString("utf8");
