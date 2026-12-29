@@ -160,4 +160,113 @@ const hAnalyst = {
   assert.equal(await downRes.text(), content);
 }
 
+// 7. GET /portfolios — paginação determinística (offset e cursor), isolamento multi-tenant e x-request-id
+{
+  // Sem auth -> 401 com x-request-id
+  const reqId401 = "e2e-portfolios-401";
+  const unauth = await fetch(`${BASE_URL}/portfolios`, {
+    headers: { "x-request-id": reqId401 },
+  });
+  assert.equal(unauth.status, 401);
+  assert.equal(unauth.headers.get("x-request-id"), reqId401);
+
+  // Isolamento: Admin (MZ) tentando aceder a US via query param -> 403
+  const reqId403 = "e2e-portfolios-403";
+  const crossTenant = await fetch(`${BASE_URL}/portfolios?country_code=US`, {
+    headers: { ...hAdmin, "x-request-id": reqId403 },
+  });
+  assert.equal(crossTenant.status, 403);
+  assert.equal(crossTenant.headers.get("x-request-id"), reqId403);
+
+  // Validação Zod: limit=0, offset=-1, ambos offset+cursor, cursor malformado -> 400 com x-request-id
+  for (const [idx, qs] of [
+    "limit=0",
+    "offset=-1",
+    "offset=0&cursor=abc",
+    "cursor=!!!not-json!!!",
+  ].entries()) {
+    const rid = `e2e-portfolios-400-${idx}`;
+    const bad = await fetch(`${BASE_URL}/portfolios?${qs}`, {
+      headers: { ...hAdmin, "x-request-id": rid },
+    });
+    assert.equal(bad.status, 400, `Query inválida '${qs}' deve retornar 400`);
+    assert.equal(bad.headers.get("x-request-id"), rid);
+  }
+
+  // Offset além do fim -> items: [], has_more: false
+  const pastEnd = await fetch(`${BASE_URL}/portfolios?limit=10&offset=9999`, { headers: hAdmin });
+  assert.equal(pastEnd.status, 200);
+  const pastEndBody = (await pastEnd.json()) as {
+    items: unknown[];
+    has_more: boolean;
+    limit: number;
+    offset: number;
+    total: number;
+  };
+  assert.deepEqual(pastEndBody.items, []);
+  assert.equal(pastEndBody.has_more, false);
+  assert.equal(pastEndBody.limit, 10);
+  assert.equal(pastEndBody.offset, 9999);
+
+  // Criar 2 portfólios temporários em MZ para validar páginas consecutivas sem interseção
+  const tempIds: string[] = [];
+  try {
+    for (const suffix of ["A", "B"]) {
+      const res = await fetch(`${BASE_URL}/api/v1/portfolios`, {
+        method: "POST",
+        headers: hAdmin,
+        body: JSON.stringify({
+          code: `PF-PAG-${suffix}-${Date.now()}`,
+          name: `Paginação ${suffix}`,
+          country_code: "MZ",
+          base_currency_code: "MZN",
+          default_locale: "pt-MZ",
+          status: "draft",
+          budget_amount: 100,
+        }),
+      });
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as { data: { id: string } };
+      tempIds.push(body.data.id);
+    }
+
+    // Offset mode: 2 páginas consecutivas sem duplicados
+    const p1 = (await (await fetch(`${BASE_URL}/portfolios?limit=1&offset=0`, { headers: hAdmin })).json()) as {
+      items: Array<{ id: string; country_code: string }>;
+      has_more: boolean;
+    };
+    const p2 = (await (await fetch(`${BASE_URL}/portfolios?limit=1&offset=1`, { headers: hAdmin })).json()) as {
+      items: Array<{ id: string; country_code: string }>;
+      has_more: boolean;
+    };
+    assert.equal(p1.items.length, 1);
+    assert.equal(p2.items.length, 1);
+    assert.equal(p1.has_more, true);
+    assert.notEqual(p1.items[0].id, p2.items[0].id, "Páginas offset não devem ter interseção");
+    assert.equal(p1.items[0].country_code, "MZ");
+    assert.equal(p2.items[0].country_code, "MZ");
+
+    // Cursor mode: 2 páginas consecutivas sem duplicados
+    const c1 = (await (await fetch(`${BASE_URL}/portfolios?limit=1&cursor=${encodeURIComponent(Buffer.from(JSON.stringify({ code: "", id: "00000000-0000-0000-0000-000000000000" })).toString("base64url"))}`, { headers: hAdmin })).json()) as {
+      items: Array<{ id: string }>;
+      has_more: boolean;
+      next_cursor: string | null;
+    };
+    assert.equal(c1.items.length, 1);
+    assert.equal(c1.has_more, true);
+    assert.ok(c1.next_cursor, "next_cursor deve estar presente quando has_more=true");
+
+    const c2 = (await (await fetch(`${BASE_URL}/portfolios?limit=1&cursor=${encodeURIComponent(c1.next_cursor)}`, { headers: hAdmin })).json()) as {
+      items: Array<{ id: string }>;
+      has_more: boolean;
+    };
+    assert.equal(c2.items.length, 1);
+    assert.notEqual(c1.items[0].id, c2.items[0].id, "Páginas cursor não devem ter interseção");
+  } finally {
+    for (const id of tempIds) {
+      await fetch(`${BASE_URL}/api/v1/portfolios/${id}`, { method: "DELETE", headers: hAdmin });
+    }
+  }
+}
+
 console.log("[test:api] OK — todos os fluxos HTTP (JWT + RBAC + CRUD + MinIO) passaram.");

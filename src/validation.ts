@@ -26,6 +26,24 @@ export const portfolioListQuerySchema = listQuerySchema.extend({
   status: portfolioStatusSchema.optional(),
 });
 
+export const portfoliosPaginationQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    offset: z.coerce.number().int().min(0).optional(),
+    cursor: z.string().trim().min(1).max(512).optional(),
+    status: portfolioStatusSchema.optional(),
+    search: z.string().trim().min(1).max(120).optional(),
+    country_code: z
+      .string()
+      .trim()
+      .transform((v) => v.toUpperCase())
+      .pipe(z.string().regex(/^[A-Z]{2}$/, "country_code deve ter 2 letras ISO 3166-1"))
+      .optional(),
+  })
+  .refine((data) => !(data.offset !== undefined && data.cursor !== undefined), {
+    message: "Informe apenas 'offset' ou 'cursor', nunca ambos.",
+  });
+
 export const labDraftListQuerySchema = listQuerySchema.extend({
   status: labDraftStatusSchema.optional(),
 });

@@ -1,10 +1,32 @@
 import type http from "node:http";
+import { getAuthUser } from "../auth.js";
 import { pgPool } from "../clients.js";
+import { traceDependency } from "../observability/deps.js";
 import {
   formatZodError,
   parseQueryParams,
   portfolioListQuerySchema,
+  portfoliosPaginationQuerySchema,
 } from "../validation.js";
+
+function encodeCursor(code: string, id: string): string {
+  return Buffer.from(JSON.stringify({ code, id }), "utf8").toString("base64url");
+}
+
+function decodeCursor(cursor: string): { code: string; id: string } | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
+      code?: unknown;
+      id?: unknown;
+    };
+    if (typeof parsed.code === "string" && typeof parsed.id === "string") {
+      return { code: parsed.code, id: parsed.id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
   res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
@@ -80,6 +102,108 @@ export async function handleApiRoute(
           params,
         );
         sendJson(res, 200, { data: result.rows });
+        return true;
+      }
+
+      case "/portfolios": {
+        const user = await getAuthUser(req);
+        if (!user) {
+          sendJson(res, 401, { error: "Unauthorized" });
+          return true;
+        }
+
+        const parsed = parseQueryParams(url.searchParams, portfoliosPaginationQuerySchema);
+        if (!parsed.success) {
+          sendJson(res, 400, {
+            error: "Validation Error",
+            details: formatZodError(parsed.error),
+          });
+          return true;
+        }
+
+        const { limit, offset, cursor, status, search, country_code } = parsed.data;
+        if (country_code && country_code !== user.country_code) {
+          sendJson(res, 403, {
+            error: "Forbidden",
+            detail: "Acesso cruzado entre tenants não permitido.",
+          });
+          return true;
+        }
+
+        const tenantCode = user.country_code;
+        const conditions: string[] = ["country_code = $1"];
+        const params: unknown[] = [tenantCode];
+
+        if (status) {
+          params.push(status);
+          conditions.push(`status = $${params.length}`);
+        }
+        if (search) {
+          params.push(`%${search}%`);
+          conditions.push(`(name ILIKE $${params.length} OR code ILIKE $${params.length})`);
+        }
+
+        if (cursor !== undefined) {
+          const decoded = decodeCursor(cursor);
+          if (!decoded) {
+            sendJson(res, 400, {
+              error: "Validation Error",
+              details: [{ path: "cursor", message: "Cursor malformado." }],
+            });
+            return true;
+          }
+          params.push(decoded.code, decoded.id);
+          conditions.push(`(code, id) > ($${params.length - 1}, $${params.length})`);
+
+          const where = `WHERE ${conditions.join(" AND ")}`;
+          const dataParams = [...params, limit + 1];
+          const result = await traceDependency("postgres", "list_portfolios_cursor", () =>
+            pgPool.query<{ id: string; code: string }>(
+              `SELECT id, code, name, country_code, base_currency_code,
+                      default_locale, owner_id, status, budget_amount, created_at, updated_at
+               FROM portfolios
+               ${where}
+               ORDER BY code ASC, id ASC
+               LIMIT $${dataParams.length}`,
+              dataParams,
+            ),
+          );
+
+          const has_more = result.rows.length > limit;
+          const items = has_more ? result.rows.slice(0, limit) : result.rows;
+          const last = items[items.length - 1];
+          const next_cursor = has_more && last ? encodeCursor(last.code, last.id) : null;
+
+          sendJson(res, 200, { items, limit, has_more, next_cursor });
+          return true;
+        }
+
+        const effOffset = offset ?? 0;
+        const where = `WHERE ${conditions.join(" AND ")}`;
+        const countResult = await traceDependency("postgres", "count_portfolios_offset", () =>
+          pgPool.query<{ total: string }>(
+            `SELECT count(*)::text AS total FROM portfolios ${where}`,
+            params,
+          ),
+        );
+        const total = Number(countResult.rows[0]?.total ?? 0);
+
+        const dataParams = [...params, limit + 1, effOffset];
+        const result = await traceDependency("postgres", "list_portfolios_offset", () =>
+          pgPool.query(
+            `SELECT id, code, name, country_code, base_currency_code,
+                    default_locale, owner_id, status, budget_amount, created_at, updated_at
+             FROM portfolios
+             ${where}
+             ORDER BY code ASC, id ASC
+             LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+            dataParams,
+          ),
+        );
+
+        const has_more = result.rows.length > limit;
+        const items = has_more ? result.rows.slice(0, limit) : result.rows;
+        sendJson(res, 200, { items, limit, offset: effOffset, total, has_more });
         return true;
       }
 
