@@ -1,0 +1,24 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: p2027-seed-sandbox
+  namespace: p2027-staging
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: seeder
+          image: registry.internal/p2027-api:staging
+          command: ["sh", "-c", "npm run db:migrate && npm run db:seed:sandbox"]
+          env:
+            - name: APP_ENV
+              value: "staging"
+            - name: DATA_BOUNDARY
+              value: "sandbox_lab"
+            - name: AI_MOCK_MODE
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: p2027-app-secrets

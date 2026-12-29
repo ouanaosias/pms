@@ -1,0 +1,105 @@
+name: CI - Guardrails MVP Programa 2027
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+env:
+  APP_ENV: dev
+  DATA_BOUNDARY: sandbox_lab
+  AI_MOCK_MODE: "true"
+  DATABASE_URL: postgresql://p2027_app:ci_only_password@localhost:5432/p2027_ci
+
+jobs:
+  secret-scan:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verificar ausência de secrets em código (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  db-and-guardrails:
+    name: PostgreSQL Reference Schema & Guardrail Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: p2027_ci
+          POSTGRES_USER: p2027_app
+          POSTGRES_PASSWORD: ci_only_password
+          TZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U p2027_app -d p2027_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Aplicar migrações de referência
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_reference_tables.sql
+
+      - name: Aplicar seed determinístico (sandbox_lab) e validar idempotência
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/001_sandbox_reference_seed.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/001_sandbox_reference_seed.sql
+
+      - name: Validar constraints multi-país, multi-língua e multi-moeda (ISO 4217)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            -- Garantir mínimo de 2 moedas ISO 4217, 2 países e 2 locales
+            IF (SELECT count(*) FROM currencies) < 2 THEN
+              RAISE EXCEPTION 'Esperadas pelo menos 2 moedas ISO 4217 no seed';
+            END IF;
+            IF (SELECT count(*) FROM countries) < 2 THEN
+              RAISE EXCEPTION 'Esperados pelo menos 2 países no seed';
+            END IF;
+            IF (SELECT count(*) FROM locales) < 2 THEN
+              RAISE EXCEPTION 'Esperados pelo menos 2 locales no seed';
+            END IF;
+
+            -- Garantir rejeição de código de moeda inválido (não ISO 4217)
+            BEGIN
+              INSERT INTO currencies (currency_code, numeric_code, name, minor_unit)
+              VALUES ('usd', '999', 'Inválida', 2);
+              RAISE EXCEPTION 'Constraint ISO 4217 falhou ao aceitar código minúsculo';
+            EXCEPTION WHEN check_violation THEN
+              NULL;
+            END;
+
+            -- Garantir rejeição de taxa de câmbio <= 0
+            BEGIN
+              INSERT INTO fx_rates (base_currency, quote_currency, rate, source, effective_at)
+              VALUES ('USD', 'MZN', 0, 'test', now());
+              RAISE EXCEPTION 'Constraint fx_rates falhou ao aceitar taxa <= 0';
+            EXCEPTION WHEN check_violation THEN
+              NULL;
+            END;
+          END $$;
+          SQL
+
+      - name: Executar suíte de testes de guardrails (quando existir package.json)
+        run: |
+          if [ -f package.json ]; then
+            npm ci
+            npm run test:rbac
+            npm run test:lab-draft-guard
+            npm run test:portfolio-integrity
+            npm run test:i18n-multicurrency
+          else
+            echo "Aviso: package.json ainda não existe — adicione os scripts test:rbac, test:lab-draft-guard, test:portfolio-integrity e test:i18n-multicurrency ao inicializar a aplicação."
+          fi
