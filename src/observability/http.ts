@@ -1,6 +1,7 @@
 import type http from "node:http";
 import { logJson, requestContextStorage, resolveRequestId } from "./context.js";
 import { getDependencyMetricsLines } from "./deps.js";
+import { startSpan } from "./otel.js";
 
 const DURATION_BUCKETS_MS = [10, 25, 50, 100, 250, 500, 1000, 2500];
 
@@ -86,10 +87,15 @@ export function withObservability(
     const method = req.method ?? "UNKNOWN";
 
     requestContextStorage.run({ request_id: requestId }, () => {
+      const span = startSpan("http.server", {
+        "http.method": method,
+        "http.route": route,
+      });
       res.once("finish", () => {
         const durationMs = Math.round((performance.now() - start) * 100) / 100;
         const statusCode = res.statusCode;
         recordHttpMetrics(method, route, statusCode, durationMs);
+        span.end({ statusCode, durationMs });
         logJson(statusCode >= 500 ? "error" : statusCode === 401 || statusCode === 403 ? "warn" : "info", "http_request_completed", {
           method,
           route,

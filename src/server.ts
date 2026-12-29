@@ -2,12 +2,14 @@ import http from "node:http";
 import { checkHealth, pgPool, redisClient } from "./clients.js";
 import { config } from "./config.js";
 import { renderPrometheusMetrics, withObservability } from "./observability/http.js";
+import { initOtel } from "./observability/otel.js";
 import { handleApiRoute } from "./routes/api.js";
 import { handleAuthRoute } from "./routes/auth.js";
 import { handleDomainRoute } from "./routes/domain.js";
 import { handleFilesRoute } from "./routes/files.js";
 
 const metricsToken = process.env.OBS_METRICS_TOKEN ?? "";
+initOtel();
 
 const server = http.createServer(
   withObservability(async (req, res) => {

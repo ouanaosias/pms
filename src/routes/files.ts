@@ -3,6 +3,7 @@ import type http from "node:http";
 import { getAuthUser, hasPermission } from "../auth.js";
 import { s3Client } from "../clients.js";
 import { config } from "../config.js";
+import { getRequestContext } from "../observability/context.js";
 import { traceDependency } from "../observability/deps.js";
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
@@ -55,6 +56,7 @@ export async function handleFilesRoute(
         return true;
       }
 
+      const requestId = getRequestContext()?.request_id;
       await traceDependency("s3", "put_object", () =>
         s3Client.send(
           new PutObjectCommand({
@@ -62,6 +64,7 @@ export async function handleFilesRoute(
             Key: key,
             Body: Buffer.from(content, "utf8"),
             ContentType: contentType,
+            ...(requestId ? { Metadata: { "x-request-id": requestId } } : {}),
           }),
         ),
       );
