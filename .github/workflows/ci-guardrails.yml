@@ -156,6 +156,11 @@ jobs:
           npm run test:portfolio-integrity
           npm run test:i18n-multicurrency
 
+      - name: Run JWT rotation guardrail
+        env:
+          APP_ENV: test
+        run: npm run test:jwt-rotation
+
       - name: Executar testes E2E (test:api)
         env:
           APP_ENV: test
