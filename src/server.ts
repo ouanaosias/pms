@@ -2,6 +2,7 @@ import http from "node:http";
 import { checkHealth, pgPool, redisClient } from "./clients.js";
 import { config } from "./config.js";
 import { handleApiRoute } from "./routes/api.js";
+import { handleAuthRoute } from "./routes/auth.js";
 import { handleDomainRoute } from "./routes/domain.js";
 import { handleFilesRoute } from "./routes/files.js";
 
@@ -20,6 +21,10 @@ const server = http.createServer(async (req, res) => {
         services: result.services,
       }),
     );
+    return;
+  }
+
+  if (await handleAuthRoute(req, res, url)) {
     return;
   }
 

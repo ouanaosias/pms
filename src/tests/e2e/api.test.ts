@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 
 const BASE_URL = process.env.API_BASE_URL ?? "http://127.0.0.1:3000";
-const ADMIN_ID = "00000000-0000-4000-8000-000000000001";
-const ANALYST_ID = "00000000-0000-4000-8000-000000000003";
+const SANDBOX_PASSWORD = process.env.SANDBOX_PASSWORD ?? "changeme_sandbox_only";
 
-const hAdmin = { "x-user-id": ADMIN_ID, "Content-Type": "application/json" };
-const hAnalyst = { "x-user-id": ANALYST_ID, "Content-Type": "application/json" };
+async function login(email: string, password: string): Promise<string> {
+  const res = await fetch(`${BASE_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  assert.equal(res.status, 200, `Login falhou para ${email}`);
+  const body = (await res.json()) as {
+    token: string;
+    user: { sub: string; email: string; country_code: string; preferred_locale: string };
+  };
+  assert.ok(body.token, "Token JWT deve estar presente na resposta de login");
+  assert.equal(body.user.email, email.toLowerCase());
+  return body.token;
+}
 
 // 1. Healthcheck
 {
@@ -15,7 +27,30 @@ const hAnalyst = { "x-user-id": ANALYST_ID, "Content-Type": "application/json" }
   assert.equal(body.status, "ok");
 }
 
-// 2. Filtro country_code em GET /api/v1/portfolios
+// 2. Autenticação JWT: 401 sem token e com token inválido
+{
+  const noAuth = await fetch(`${BASE_URL}/api/v1/lab-drafts`);
+  assert.equal(noAuth.status, 401, "Rota protegida deve responder 401 sem token");
+
+  const badAuth = await fetch(`${BASE_URL}/api/v1/lab-drafts`, {
+    headers: { Authorization: "Bearer token_invalido" },
+  });
+  assert.equal(badAuth.status, 401, "Rota protegida deve responder 401 com token inválido");
+}
+
+const adminToken = await login("ADMIN@P2027.LOCAL", SANDBOX_PASSWORD);
+const analystToken = await login("analyst@p2027.local", SANDBOX_PASSWORD);
+
+const hAdmin = {
+  Authorization: `Bearer ${adminToken}`,
+  "Content-Type": "application/json",
+};
+const hAnalyst = {
+  Authorization: `Bearer ${analystToken}`,
+  "Content-Type": "application/json",
+};
+
+// 3. Filtro country_code em GET /api/v1/portfolios
 {
   const res = await fetch(`${BASE_URL}/api/v1/portfolios?country_code=MZ`);
   assert.equal(res.status, 200);
@@ -24,7 +59,7 @@ const hAnalyst = { "x-user-id": ANALYST_ID, "Content-Type": "application/json" }
   assert.ok(body.data.every((p) => p.country_code === "MZ"), "Todos os resultados devem ser de MZ");
 }
 
-// 3. RBAC + CRUD completo de portfolios (POST -> GET -> PATCH -> DELETE)
+// 4. RBAC + CRUD completo de portfolios (POST -> GET -> PATCH -> DELETE)
 {
   const code = `PF-TEST-${Date.now()}`;
   const payload = {
@@ -78,7 +113,7 @@ const hAnalyst = { "x-user-id": ANALYST_ID, "Content-Type": "application/json" }
   assert.equal(delRes.status, 200);
 }
 
-// 4. Lab drafts RBAC
+// 5. Lab drafts RBAC
 {
   const approveForbidden = await fetch(
     `${BASE_URL}/api/v1/lab-drafts/00000000-0000-4000-8000-000000000301/approve`,
@@ -87,7 +122,7 @@ const hAnalyst = { "x-user-id": ANALYST_ID, "Content-Type": "application/json" }
   assert.equal(approveForbidden.status, 403, "Analyst deve receber 403 ao aprovar draft");
 }
 
-// 5. MinIO upload & download
+// 6. MinIO upload & download
 {
   const key = "teste/e2e-check.txt";
   const content = "E2E MinIO OK";
@@ -105,4 +140,4 @@ const hAnalyst = { "x-user-id": ANALYST_ID, "Content-Type": "application/json" }
   assert.equal(await downRes.text(), content);
 }
 
-console.log("[test:api] OK — todos os fluxos HTTP passaram.");
+console.log("[test:api] OK — todos os fluxos HTTP (JWT + RBAC + CRUD + MinIO) passaram.");

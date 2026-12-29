@@ -8,11 +8,22 @@ function required(name: string, fallback?: string): string {
   return value;
 }
 
+const appEnv = process.env.APP_ENV ?? "dev";
+const isDevOrTest = appEnv === "dev" || appEnv === "test";
+
 export const config = {
+  appEnv,
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? "127.0.0.1",
   databaseUrl: required("DATABASE_URL"),
   redisUrl: required("REDIS_URL"),
+  jwt: {
+    secret: required(
+      "JWT_SECRET",
+      isDevOrTest ? "dev_only_jwt_secret_change_me_in_prod" : undefined,
+    ),
+    expiresIn: process.env.JWT_EXPIRES_IN ?? "1h",
+  },
   s3: {
     endpoint: required("S3_ENDPOINT", process.env.MINIO_ENDPOINT),
     accessKeyId: required("S3_ACCESS_KEY", process.env.MINIO_ROOT_USER),
