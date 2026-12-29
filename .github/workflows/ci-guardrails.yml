@@ -77,23 +77,23 @@ jobs:
 
       - name: Garantir MinIO acessível e criar bucket de CI
         run: |
-          if ! curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null; then
-            echo "MinIO service indisponível; iniciando container com server /data..."
-            docker run -d --name p2027-minio-ci \
-              -e MINIO_ROOT_USER="${MINIO_ACCESS_KEY}" \
-              -e MINIO_ROOT_PASSWORD="${MINIO_SECRET_KEY}" \
-              -p 9000:9000 -p 9001:9001 \
-              minio/minio:latest server /data --console-address ":9001"
-            for i in $(seq 1 30); do
-              curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null && break
-              sleep 1
-            done
-          fi
+          mkdir -p /tmp/minio-data
+          chmod 777 /tmp/minio-data
+          docker run -d --name p2027-minio-ci \
+            -e MINIO_ROOT_USER="${MINIO_ACCESS_KEY}" \
+            -e MINIO_ROOT_PASSWORD="${MINIO_SECRET_KEY}" \
+            -p 9000:9000 -p 9001:9001 \
+            -v /tmp/minio-data:/data \
+            cgr.dev/chainguard/minio:latest server /data --console-address ":9001"
+          for i in $(seq 1 30); do
+            curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null && break
+            sleep 1
+          done
           curl -sf "${MINIO_ENDPOINT}/minio/health/live" >/dev/null
           docker run --rm --network host \
             -e MC_HOST_local="http://${MINIO_ACCESS_KEY}:${MINIO_SECRET_KEY}@127.0.0.1:9000" \
-            --entrypoint /bin/sh minio/mc \
-            -c "mc mb --ignore-existing local/${MINIO_BUCKET}"
+            cgr.dev/chainguard/minio-client:latest \
+            mb --ignore-existing "local/${MINIO_BUCKET}"
 
       - name: Aplicar migrações (001–003)
         run: |
