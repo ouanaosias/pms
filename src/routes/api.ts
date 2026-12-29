@@ -1,5 +1,10 @@
 import type http from "node:http";
 import { pgPool } from "../clients.js";
+import {
+  formatZodError,
+  parseQueryParams,
+  portfolioListQuerySchema,
+} from "../validation.js";
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
   res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
@@ -79,23 +84,57 @@ export async function handleApiRoute(
       }
 
       case "/api/v1/portfolios": {
-        const countryCode = url.searchParams.get("country_code")?.toUpperCase();
-        const params: string[] = [];
-        const where = countryCode
-          ? (() => {
-              params.push(countryCode);
-              return `WHERE country_code = $1`;
-            })()
-          : "";
+        const parsed = parseQueryParams(url.searchParams, portfolioListQuerySchema);
+        if (!parsed.success) {
+          sendJson(res, 400, {
+            error: "Validation Error",
+            details: formatZodError(parsed.error),
+          });
+          return true;
+        }
+
+        const { page, limit, country_code, status, search } = parsed.data;
+        const offset = (page - 1) * limit;
+        const conditions: string[] = [];
+        const params: unknown[] = [];
+
+        if (country_code) {
+          params.push(country_code);
+          conditions.push(`country_code = $${params.length}`);
+        }
+        if (status) {
+          params.push(status);
+          conditions.push(`status = $${params.length}`);
+        }
+        if (search) {
+          params.push(`%${search}%`);
+          conditions.push(`(name ILIKE $${params.length} OR code ILIKE $${params.length})`);
+        }
+
+        const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+        const countResult = await pgPool.query<{ total: string }>(
+          `SELECT count(*)::text AS total FROM portfolios ${where}`,
+          params,
+        );
+        const total = Number(countResult.rows[0]?.total ?? 0);
+        const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+
+        const dataParams = [...params, limit, offset];
         const result = await pgPool.query(
           `SELECT id, code, name, country_code, base_currency_code,
                   default_locale, owner_id, status, budget_amount, created_at, updated_at
            FROM portfolios
            ${where}
-           ORDER BY code`,
-          params,
+           ORDER BY code
+           LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+          dataParams,
         );
-        sendJson(res, 200, { data: result.rows });
+
+        sendJson(res, 200, {
+          data: result.rows,
+          meta: { page, limit, total, totalPages },
+        });
         return true;
       }
 

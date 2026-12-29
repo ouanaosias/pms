@@ -50,13 +50,29 @@ const hAnalyst = {
   "Content-Type": "application/json",
 };
 
-// 3. Filtro country_code em GET /api/v1/portfolios
+// 3. Filtro country_code, paginação e validação Zod em GET /api/v1/portfolios
 {
-  const res = await fetch(`${BASE_URL}/api/v1/portfolios?country_code=MZ`);
+  const res = await fetch(`${BASE_URL}/api/v1/portfolios?country_code=MZ&page=1&limit=1`);
   assert.equal(res.status, 200);
-  const body = (await res.json()) as { data: Array<{ country_code: string }> };
+  const body = (await res.json()) as {
+    data: Array<{ country_code: string }>;
+    meta: { page: number; limit: number; total: number; totalPages: number };
+  };
   assert.ok(body.data.length >= 1, "Esperado pelo menos 1 portfólio em MZ");
   assert.ok(body.data.every((p) => p.country_code === "MZ"), "Todos os resultados devem ser de MZ");
+  assert.equal(body.meta.page, 1);
+  assert.equal(body.meta.limit, 1);
+  assert.ok(body.meta.total >= 1);
+  assert.ok(body.meta.totalPages >= 1);
+
+  const invalidLimit = await fetch(`${BASE_URL}/api/v1/portfolios?limit=0`);
+  assert.equal(invalidLimit.status, 400, "limit=0 deve responder 400");
+
+  const invalidCountry = await fetch(`${BASE_URL}/api/v1/portfolios?country_code=MZN`);
+  assert.equal(invalidCountry.status, 400, "country_code inválido deve responder 400");
+
+  const invalidStatus = await fetch(`${BASE_URL}/api/v1/portfolios?status=invalid`);
+  assert.equal(invalidStatus.status, 400, "status inválido deve responder 400");
 }
 
 // 4. RBAC + CRUD completo de portfolios (POST -> GET -> PATCH -> DELETE)

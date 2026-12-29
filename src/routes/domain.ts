@@ -1,6 +1,14 @@
 import type http from "node:http";
 import { getAuthUser, hasPermission } from "../auth.js";
 import { pgPool } from "../clients.js";
+import {
+  createLabDraftSchema,
+  createPortfolioSchema,
+  formatZodError,
+  labDraftListQuerySchema,
+  parseQueryParams,
+  updatePortfolioSchema,
+} from "../validation.js";
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: unknown) {
   res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
@@ -41,8 +49,18 @@ export async function handleDomainRoute(
   try {
     // --- Portfolios CRUD ---
     if (req.method === "POST" && pathname === "/api/v1/portfolios") {
-      const body = await readJsonBody(req);
-      const countryCode = String(body.country_code ?? user.country_code).toUpperCase();
+      const rawBody = await readJsonBody(req);
+      const parsed = createPortfolioSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        sendJson(res, 400, {
+          error: "Validation Error",
+          details: formatZodError(parsed.error),
+        });
+        return true;
+      }
+
+      const body = parsed.data;
+      const countryCode = body.country_code ?? user.country_code;
       if (!(await hasPermission(user.id, "portfolio:write", countryCode))) {
         sendJson(res, 403, { error: "Forbidden", detail: `Sem permissão portfolio:write em ${countryCode}` });
         return true;
@@ -58,11 +76,11 @@ export async function handleDomainRoute(
           body.code,
           body.name,
           countryCode,
-          String(body.base_currency_code ?? "MZN").toUpperCase(),
-          body.default_locale ?? "pt-MZ",
+          body.base_currency_code,
+          body.default_locale,
           user.id,
-          body.status ?? "draft",
-          body.budget_amount ?? 0,
+          body.status,
+          body.budget_amount,
         ],
       );
       sendJson(res, 201, { data: result.rows[0] });
@@ -88,7 +106,16 @@ export async function handleDomainRoute(
       }
 
       if (req.method === "PATCH") {
-        const body = await readJsonBody(req);
+        const rawBody = await readJsonBody(req);
+        const parsed = updatePortfolioSchema.safeParse(rawBody);
+        if (!parsed.success) {
+          sendJson(res, 400, {
+            error: "Validation Error",
+            details: formatZodError(parsed.error),
+          });
+          return true;
+        }
+        const body = parsed.data;
         if (!(await hasPermission(user.id, "portfolio:write"))) {
           sendJson(res, 403, { error: "Forbidden" });
           return true;
@@ -132,8 +159,51 @@ export async function handleDomainRoute(
         sendJson(res, 403, { error: "Forbidden" });
         return true;
       }
-      const result = await pgPool.query("SELECT * FROM lab_drafts ORDER BY created_at DESC");
-      sendJson(res, 200, { data: result.rows });
+
+      const parsed = parseQueryParams(url.searchParams, labDraftListQuerySchema);
+      if (!parsed.success) {
+        sendJson(res, 400, {
+          error: "Validation Error",
+          details: formatZodError(parsed.error),
+        });
+        return true;
+      }
+
+      const { page, limit, status, search } = parsed.data;
+      const offset = (page - 1) * limit;
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+
+      if (status) {
+        params.push(status);
+        conditions.push(`status = $${params.length}`);
+      }
+      if (search) {
+        params.push(`%${search}%`);
+        conditions.push(`title ILIKE $${params.length}`);
+      }
+
+      const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+      const countResult = await pgPool.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM lab_drafts ${where}`,
+        params,
+      );
+      const total = Number(countResult.rows[0]?.total ?? 0);
+      const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+
+      const dataParams = [...params, limit, offset];
+      const result = await pgPool.query(
+        `SELECT * FROM lab_drafts
+         ${where}
+         ORDER BY created_at DESC
+         LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+        dataParams,
+      );
+      sendJson(res, 200, {
+        data: result.rows,
+        meta: { page, limit, total, totalPages },
+      });
       return true;
     }
 
@@ -142,7 +212,16 @@ export async function handleDomainRoute(
         sendJson(res, 403, { error: "Forbidden", detail: "Sem permissão lab_draft:write" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const rawBody = await readJsonBody(req);
+      const parsed = createLabDraftSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        sendJson(res, 400, {
+          error: "Validation Error",
+          details: formatZodError(parsed.error),
+        });
+        return true;
+      }
+      const body = parsed.data;
       const result = await pgPool.query(
         `INSERT INTO lab_drafts (
            portfolio_id, author_id, data_boundary, title, payload,
@@ -153,9 +232,9 @@ export async function handleDomainRoute(
           body.portfolio_id ?? null,
           user.id,
           body.title,
-          JSON.stringify(body.payload ?? {}),
-          String(body.currency_code ?? "MZN").toUpperCase(),
-          body.locale_code ?? "pt-MZ",
+          JSON.stringify(body.payload),
+          body.currency_code,
+          body.locale_code,
         ],
       );
       sendJson(res, 201, { data: result.rows[0] });
