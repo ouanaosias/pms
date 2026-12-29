@@ -1,4 +1,4 @@
-﻿name: CI - Guardrails MVP Programa 2027
+name: CI - Guardrails MVP Programa 2027
 
 on:
   pull_request:
@@ -72,7 +72,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Garantir MinIO acessível e criar bucket de CI

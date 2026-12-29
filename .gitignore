@@ -3,3 +3,5 @@ docker-compose.override.yml
 MARCO_AMBIENTE_LOCAL.txt
 node_modules
 dist
+
+logs/
