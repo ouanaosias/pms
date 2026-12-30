@@ -23,9 +23,7 @@ try {
     await assert.rejects(
       () =>
         client.query(
-          `INSERT INTO portfolios (
-             code, name, country_code, base_currency_code, default_locale, owner_id, budget_amount
-           ) VALUES ('PF-NEG-01', 'Inválido', 'MZ', 'MZN', 'pt-MZ', $1, -100.00)`,
+          `INSERT INTO portfolios (code, name, country_code, base_currency_code, default_locale, owner_id, budget_amount, org_unit_id) SELECT 'PF-NEG-01', 'Inválido', 'MZ', 'MZN', 'pt-MZ', $1, -100.00, id FROM org_units WHERE code = 'ORG_MZ'`,
           [OWNER_ID],
         ),
       /check/i,
@@ -41,9 +39,7 @@ try {
     await assert.rejects(
       () =>
         client.query(
-          `INSERT INTO portfolios (
-             code, name, country_code, base_currency_code, default_locale, owner_id, status
-           ) VALUES ('PF-BAD-01', 'Inválido', 'MZ', 'MZN', 'pt-MZ', $1, 'deleted')`,
+          `INSERT INTO portfolios (code, name, country_code, base_currency_code, default_locale, owner_id, status, org_unit_id) SELECT 'PF-BAD-01', 'Inválido', 'MZ', 'MZN', 'pt-MZ', $1, 'deleted', id FROM org_units WHERE code = 'ORG_MZ'`,
           [OWNER_ID],
         ),
       /check/i,
