@@ -1,6 +1,7 @@
 import type http from "node:http";
 import bcrypt from "bcryptjs";
 import { revokeToken, signAccessToken } from "../auth.js";
+import { verifyPasswordScrypt } from "../catalog-wiring.js";
 import { pgPool } from "../clients.js";
 import { recordAuthLoginFailure } from "../observability/http.js";
 
@@ -80,7 +81,9 @@ export async function handleAuthRoute(
       return true;
     }
 
-    const valid = await bcrypt.compare(password, user.password_hash);
+    const valid = user.password_hash.startsWith("scrypt$")
+      ? verifyPasswordScrypt(password, user.password_hash)
+      : await bcrypt.compare(password, user.password_hash);
     if (!valid) {
       recordAuthLoginFailure("invalid_credentials");
       sendJson(res, 401, { error: "Unauthorized", detail: "Credenciais inválidas." });

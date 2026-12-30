@@ -125,6 +125,35 @@ export async function handleDomainRoute(
           return true;
         }
         const result = await pgPool.query("SELECT * FROM portfolios WHERE id = $1", [portfolioId]);
+        const portfolio = result.rows[0];
+        if (!portfolio) {
+          sendJson(res, 404, { error: "Not Found", detail: "Portfolio nao encontrado." });
+          return true;
+        }
+
+        const userMeta = user as unknown as { id?: string; roles?: string[]; org_unit_id?: string | null };
+        let roles = Array.isArray(userMeta.roles) ? userMeta.roles : [];
+        if (roles.length === 0 && userMeta.id) {
+          const roleRes = await pgPool.query<{ role_code: string }>(
+            `SELECT role_code
+             FROM public.user_roles
+             WHERE user_id = $1
+               AND ($2::uuid IS NULL OR org_unit_id IS NULL OR org_unit_id = $2::uuid)`,
+            [userMeta.id, userMeta.org_unit_id ?? null]
+          );
+          roles = roleRes.rows.map((r) => r.role_code);
+        }
+        const isAdmin = roles.includes("admin");
+        const actorOrgUnitId = userMeta.org_unit_id ?? null;
+        const sameOrg = Boolean(actorOrgUnitId && portfolio.org_unit_id === actorOrgUnitId);
+
+        if (!isAdmin && !sameOrg) {
+          sendJson(res, 403, {
+            error: "Forbidden",
+            detail: "Acesso cruzado entre tenants nao permitido.",
+          });
+          return true;
+        }
         if (result.rowCount === 0) {
           sendJson(res, 404, { error: "Not Found" });
           return true;
