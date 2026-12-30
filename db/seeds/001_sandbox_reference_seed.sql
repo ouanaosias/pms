@@ -25,3 +25,21 @@ INSERT INTO fx_rates (base_currency, quote_currency, rate, source, effective_at)
     ('USD', 'MZN', 63.85000000, 'seed_sandbox', '2026-01-01T00:00:00Z'),
     ('MZN', 'USD',  0.01566171, 'seed_sandbox', '2026-01-01T00:00:00Z')
 ON CONFLICT (base_currency, quote_currency, effective_at, source) DO NOTHING;
+
+INSERT INTO org_units (
+    code,
+    name,
+    country_code,
+    default_locale,
+    base_currency_code,
+    is_active
+)
+SELECT
+    'ORG_' || c.country_code,
+    'Unidade Padrão — ' || c.name,
+    c.country_code,
+    c.default_locale,
+    c.default_currency_code,
+    TRUE
+FROM countries c
+ON CONFLICT (code) DO NOTHING;

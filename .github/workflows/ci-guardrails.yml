@@ -98,9 +98,10 @@ jobs:
       - name: Aplicar migrações (001–003)
         run: |
           for f in db/migrations/*.sql; do
-            echo "Applying migration $f"
+            echo "Applying $f"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
           done
+
       - name: Aplicar seed determinístico (sandbox_lab) e validar idempotência
         run: |
           for pass in 1 2; do
