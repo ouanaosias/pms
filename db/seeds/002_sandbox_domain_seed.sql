@@ -57,11 +57,17 @@ JOIN org_units ou ON ou.code = 'ORG_' || su.country_code
 ON CONFLICT (id) DO NOTHING;
 
 -- 5. Atribuição de papéis por país
-INSERT INTO user_roles (user_id, role_code, country_code) VALUES
+WITH seed_user_roles (user_id, role_code, country_code) AS (
+  VALUES
     ('00000000-0000-4000-8000-000000000001', 'admin',   'MZ'),
     ('00000000-0000-4000-8000-000000000001', 'admin',   'US'),
     ('00000000-0000-4000-8000-000000000002', 'manager', 'MZ'),
     ('00000000-0000-4000-8000-000000000003', 'analyst', 'US')
+)
+INSERT INTO user_roles (user_id, role_code, country_code, org_unit_id)
+SELECT sur.user_id::uuid, sur.role_code, sur.country_code, ou.id
+FROM seed_user_roles sur
+JOIN org_units ou ON ou.code = 'ORG_' || sur.country_code
 ON CONFLICT (user_id, role_code, country_code) DO NOTHING;
 
 -- 6. Portfólios iniciais
