@@ -7,9 +7,12 @@ import { handleApiRoute } from "./routes/api.js";
 import { handleAuthRoute } from "./routes/auth.js";
 import { handleDomainRoute } from "./routes/domain.js";
 import { handleFilesRoute } from "./routes/files.js";
+import { createCatalogAndRegisterHandlers } from "./catalog-wiring.js";
 
 const metricsToken = process.env.OBS_METRICS_TOKEN ?? "";
 initOtel();
+
+const { handlePublicCatalogRoute, handleAuthRegisterRoute } = createCatalogAndRegisterHandlers();
 
 const server = http.createServer(
   withObservability(async (req, res) => {
@@ -18,7 +21,7 @@ const server = http.createServer(
     if (req.method === "GET" && url.pathname === "/metrics") {
       if (!metricsToken) {
         res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ error: "Forbidden", detail: "OBS_METRICS_TOKEN não configurado." }));
+        res.end(JSON.stringify({ error: "Forbidden", detail: "OBS_METRICS_TOKEN nÃƒÂ£o configurado." }));
         return;
       }
       const authHeader = req.headers.authorization;
@@ -51,6 +54,13 @@ const server = http.createServer(
         services: result.services,
       }),
     );
+    return;
+  }
+
+  if (await handlePublicCatalogRoute(req, res, url)) {
+    return;
+  }
+  if (await handleAuthRegisterRoute(req, res, url)) {
     return;
   }
 
