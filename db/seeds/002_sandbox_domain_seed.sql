@@ -44,10 +44,16 @@ INSERT INTO role_permissions (role_code, permission_code) VALUES
 ON CONFLICT (role_code, permission_code) DO NOTHING;
 
 -- 4. Utilizadores determinísticos (sandbox_lab)
-INSERT INTO users (id, email, full_name, country_code, preferred_locale) VALUES
+WITH seed_users (id, email, full_name, country_code, preferred_locale) AS (
+  VALUES
     ('00000000-0000-4000-8000-000000000001', 'admin@p2027.local',   'Admin Sandbox',   'MZ', 'pt-MZ'),
     ('00000000-0000-4000-8000-000000000002', 'manager@p2027.local', 'Gestor MZ',       'MZ', 'pt-MZ'),
     ('00000000-0000-4000-8000-000000000003', 'analyst@p2027.local', 'Analista US',     'US', 'en-US')
+)
+INSERT INTO users (id, email, full_name, country_code, preferred_locale, org_unit_id)
+SELECT su.id, su.email, su.full_name, su.country_code, su.preferred_locale, ou.id
+FROM seed_users su
+JOIN org_units ou ON ou.code = 'ORG_' || su.country_code
 ON CONFLICT (id) DO NOTHING;
 
 -- 5. Atribuição de papéis por país
