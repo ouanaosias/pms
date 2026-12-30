@@ -51,7 +51,7 @@ WITH seed_users (id, email, full_name, country_code, preferred_locale) AS (
     ('00000000-0000-4000-8000-000000000003', 'analyst@p2027.local', 'Analista US',     'US', 'en-US')
 )
 INSERT INTO users (id, email, full_name, country_code, preferred_locale, org_unit_id)
-SELECT su.id, su.email, su.full_name, su.country_code, su.preferred_locale, ou.id
+SELECT su.id::uuid, su.email, su.full_name, su.country_code, su.preferred_locale, ou.id
 FROM seed_users su
 JOIN org_units ou ON ou.code = 'ORG_' || su.country_code
 ON CONFLICT (id) DO NOTHING;
