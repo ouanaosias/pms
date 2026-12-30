@@ -71,10 +71,8 @@ JOIN org_units ou ON ou.code = 'ORG_' || sur.country_code
 ON CONFLICT (user_id, role_code, country_code) DO NOTHING;
 
 -- 6. Portfólios iniciais
-INSERT INTO portfolios (
-    id, code, name, country_code, base_currency_code,
-    default_locale, owner_id, status, budget_amount
-) VALUES
+WITH seed_portfolios (id, code, name, country_code, base_currency_code, default_locale, owner_id, status, budget_amount) AS (
+  VALUES
     (
         '00000000-0000-4000-8000-000000000101',
         'PF-MZ-2027',
@@ -91,6 +89,16 @@ INSERT INTO portfolios (
         '00000000-0000-4000-8000-000000000001',
         'draft', 25000.00
     )
+)
+INSERT INTO portfolios (
+  id, code, name, country_code, base_currency_code,
+  default_locale, owner_id, status, budget_amount, org_unit_id
+)
+SELECT
+  sp.id::uuid, sp.code, sp.name, sp.country_code, sp.base_currency_code,
+  sp.default_locale, sp.owner_id::uuid, sp.status, sp.budget_amount::numeric, ou.id
+FROM seed_portfolios sp
+JOIN org_units ou ON ou.code = 'ORG_' || sp.country_code
 ON CONFLICT (id) DO NOTHING;
 
 -- 7. Itens de portfólio
