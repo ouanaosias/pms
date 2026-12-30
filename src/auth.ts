@@ -9,6 +9,7 @@ import { traceDependency } from "./observability/deps.js";
 export type AuthUser = {
   id: string;
   email: string;
+  org_unit_id: string;
   country_code: string;
   preferred_locale: string;
 };
@@ -18,6 +19,7 @@ export type JwtPayload = {
   jti?: string;
   exp?: number;
   email: string;
+  org_unit_id?: string;
   country_code: string;
   preferred_locale: string;
 };
@@ -102,7 +104,7 @@ export async function getAuthUser(req: http.IncomingMessage): Promise<AuthUser |
 
     const result = await traceDependency("postgres", "auth_find_user", () =>
       pgPool.query<AuthUser>(
-        `SELECT id, email, country_code, preferred_locale
+        `SELECT id, email, org_unit_id, country_code, preferred_locale
          FROM users
          WHERE id = $1 AND is_active = TRUE`,
         [payload.sub],
@@ -110,7 +112,7 @@ export async function getAuthUser(req: http.IncomingMessage): Promise<AuthUser |
     );
     const user = result.rows[0] ?? null;
     if (user) {
-      setContextActor({ user_id: user.id, tenant_id: user.country_code });
+      setContextActor({ user_id: user.id, tenant_id: user.org_unit_id });
     }
     return user;
   }
@@ -124,7 +126,7 @@ export async function getAuthUser(req: http.IncomingMessage): Promise<AuthUser |
     }
 
     const result = await pgPool.query<AuthUser>(
-      `SELECT id, email, country_code, preferred_locale
+      `SELECT id, email, org_unit_id, country_code, preferred_locale
        FROM users
        WHERE id = $1 AND is_active = TRUE`,
       [userId],
@@ -158,4 +160,28 @@ export async function hasPermission(
     params,
   );
   return (result.rowCount ?? 0) > 0;
+}
+
+
+export class OrgUnitScopeError extends Error {
+  readonly statusCode = 403;
+  readonly code = "FORBIDDEN_ORG_UNIT";
+
+  constructor(message = "Acesso negado fora da unidade organizacional ativa.") {
+    super(message);
+    this.name = "OrgUnitScopeError";
+  }
+}
+
+export function resolveRequestOrgUnitId(
+  user: { org_unit_id?: string | null },
+  requestedOrgUnitId?: string,
+): string {
+  if (!user.org_unit_id) {
+    throw new OrgUnitScopeError("Utilizador sem unidade organizacional ativa.");
+  }
+  if (requestedOrgUnitId && requestedOrgUnitId !== user.org_unit_id) {
+    throw new OrgUnitScopeError();
+  }
+  return requestedOrgUnitId ?? user.org_unit_id;
 }

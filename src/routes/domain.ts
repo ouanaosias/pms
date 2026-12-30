@@ -75,11 +75,29 @@ export async function handleDomainRoute(
         return true;
       }
 
+      const requestedOrgUnitId =
+        typeof (body as { org_unit_id?: unknown }).org_unit_id === "string"
+          ? (body as { org_unit_id?: string }).org_unit_id
+          : undefined;
+
+      const orgUnitRes = requestedOrgUnitId
+        ? await pgPool.query<{ id: string }>("SELECT id FROM org_units WHERE id = $1", [requestedOrgUnitId])
+        : await pgPool.query<{ id: string }>(
+            "SELECT id FROM org_units WHERE code = $1 LIMIT 1",
+            [`ORG_${countryCode}`],
+          );
+
+      const orgUnitId = orgUnitRes.rows[0]?.id ?? (user as { org_unit_id?: string }).org_unit_id;
+      if (!orgUnitId) {
+        sendJson(res, 400, { error: "Validation Error", detail: "org_unit_id inválido ou não encontrado." });
+        return true;
+      }
+
       const result = await pgPool.query(
         `INSERT INTO portfolios (
            code, name, country_code, base_currency_code, default_locale,
-           owner_id, status, budget_amount
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           owner_id, org_unit_id, status, budget_amount
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING *`,
         [
           body.code,
@@ -88,6 +106,7 @@ export async function handleDomainRoute(
           body.base_currency_code,
           body.default_locale,
           user.id,
+          orgUnitId,
           body.status,
           body.budget_amount,
         ],

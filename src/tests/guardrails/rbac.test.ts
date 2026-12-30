@@ -41,8 +41,9 @@ try {
     await assert.rejects(
       () =>
         client.query(
-          `INSERT INTO users (email, full_name, country_code, preferred_locale)
-           VALUES ('UPPER@p2027.local', 'Bad User', 'MZ', 'pt-MZ')`,
+          `INSERT INTO users (email, full_name, country_code, preferred_locale, org_unit_id)
+           SELECT 'UPPER@p2027.local', 'Bad User', 'MZ', 'pt-MZ', id
+           FROM org_units WHERE code = 'ORG_MZ' LIMIT 1`,
         ),
       /check/i,
       "Deve rejeitar email com maiúsculas",

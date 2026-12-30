@@ -1,5 +1,30 @@
 import type http from "node:http";
-import { getAuthUser } from "../auth.js";
+import { getAuthUser, resolveRequestOrgUnitId } from "../auth.js";
+
+function sendScopeError(
+  res: http.ServerResponse,
+  err: unknown,
+  requestId?: string,
+): boolean {
+  const scopeErr = err as { statusCode?: unknown; code?: unknown; message?: unknown };
+  if (scopeErr && scopeErr.code === "FORBIDDEN_ORG_UNIT") {
+    const statusCode = typeof scopeErr.statusCode === "number" ? scopeErr.statusCode : 403;
+    const message =
+      typeof scopeErr.message === "string"
+        ? scopeErr.message
+        : "Acesso negado fora da unidade organizacional ativa.";
+    if (requestId) {
+      res.setHeader("x-request-id", requestId);
+    }
+    sendJson(res, statusCode, {
+      error: "FORBIDDEN_ORG_UNIT",
+      detail: message,
+      ...(requestId ? { request_id: requestId } : {}),
+    });
+    return true;
+  }
+  return false;
+}
 import { pgPool } from "../clients.js";
 import { traceDependency } from "../observability/deps.js";
 import {
@@ -122,6 +147,40 @@ export async function handleApiRoute(
         }
 
         const { limit, offset, cursor, status, search, country_code } = parsed.data;
+        const headerReqId = req.headers["x-request-id"];
+        const requestId = Array.isArray(headerReqId) ? headerReqId[0] : headerReqId;
+        const requestedOrgUnitId =
+          typeof (parsed.data as { org_unit_id?: unknown }).org_unit_id === "string"
+            ? (parsed.data as unknown as { org_unit_id?: string }).org_unit_id
+            : undefined;
+
+        let scopedOrgUnitId: string;
+        try {
+          scopedOrgUnitId = resolveRequestOrgUnitId(user, requestedOrgUnitId);
+        } catch (err) {
+          const scopeErr = err as { statusCode?: unknown; code?: unknown; message?: unknown };
+          if (scopeErr && scopeErr.code === "FORBIDDEN_ORG_UNIT") {
+            const statusCode = typeof scopeErr.statusCode === "number" ? scopeErr.statusCode : 403;
+            const detail =
+              typeof scopeErr.message === "string"
+                ? scopeErr.message
+                : "Acesso negado fora da unidade organizacional ativa.";
+            if (requestId) {
+              res.setHeader("x-request-id", requestId);
+            }
+            sendJson(res, statusCode, {
+              error: "FORBIDDEN_ORG_UNIT",
+              detail,
+              ...(requestId ? { request_id: requestId } : {}),
+            });
+            return true;
+          }
+          throw err;
+        }
+        if (requestedOrgUnitId && country_code && country_code !== user.country_code) {
+          sendJson(res, 403, { error: "FORBIDDEN_ORG_UNIT", detail: "Acesso negado fora da unidade organizacional ativa." });
+          return true;
+        }
         if (country_code && country_code !== user.country_code) {
           sendJson(res, 403, {
             error: "Forbidden",
@@ -130,9 +189,8 @@ export async function handleApiRoute(
           return true;
         }
 
-        const tenantCode = user.country_code;
-        const conditions: string[] = ["country_code = $1"];
-        const params: unknown[] = [tenantCode];
+        const conditions: string[] = ["org_unit_id = $1"];
+        const params: unknown[] = [scopedOrgUnitId];
 
         if (status) {
           params.push(status);
@@ -159,7 +217,7 @@ export async function handleApiRoute(
           const dataParams = [...params, limit + 1];
           const result = await traceDependency("postgres", "list_portfolios_cursor", () =>
             pgPool.query<{ id: string; code: string }>(
-              `SELECT id, code, name, country_code, base_currency_code,
+              `SELECT id, code, name, org_unit_id, country_code, base_currency_code,
                       default_locale, owner_id, status, budget_amount, created_at, updated_at
                FROM portfolios
                ${where}
@@ -191,7 +249,7 @@ export async function handleApiRoute(
         const dataParams = [...params, limit + 1, effOffset];
         const result = await traceDependency("postgres", "list_portfolios_offset", () =>
           pgPool.query(
-            `SELECT id, code, name, country_code, base_currency_code,
+            `SELECT id, code, name, org_unit_id, country_code, base_currency_code,
                     default_locale, owner_id, status, budget_amount, created_at, updated_at
              FROM portfolios
              ${where}
@@ -246,7 +304,7 @@ export async function handleApiRoute(
 
         const dataParams = [...params, limit, offset];
         const result = await pgPool.query(
-          `SELECT id, code, name, country_code, base_currency_code,
+          `SELECT id, code, name, org_unit_id, country_code, base_currency_code,
                   default_locale, owner_id, status, budget_amount, created_at, updated_at
            FROM portfolios
            ${where}

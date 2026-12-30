@@ -64,6 +64,7 @@ export const createPortfolioSchema = z.object({
     .pipe(z.string().regex(/^[A-Z]{3}$/))
     .default("MZN"),
   default_locale: z.string().trim().min(2).max(16).default("pt-MZ"),
+  org_unit_id: z.string().uuid().optional(),
   status: portfolioStatusSchema.default("draft"),
   budget_amount: z.coerce.number().min(0).default(0),
 });
