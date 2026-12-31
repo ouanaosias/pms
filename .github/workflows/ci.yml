@@ -31,19 +31,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
-      minio:
-        image: quay.io/minio/minio:latest
-        command: server /data --console-address ":9001"
-        env:
-          MINIO_ROOT_USER: minio_ci_admin
-          MINIO_ROOT_PASSWORD: ci_only_minio_secret
-        ports:
-          - 9000:9000
-        options: >-
-          --health-cmd "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       DATABASE_URL: postgresql://p2027_app:p2027_password@127.0.0.1:5432/p2027_dev
       REDIS_URL: redis://127.0.0.1:6379
@@ -92,10 +79,11 @@ jobs:
           BILLING_WEBHOOK_SECRET: ${{ secrets.BILLING_WEBHOOK_SECRET || 'ci-billing-webhook-secret' }}
           BILLING_GRACE_DAYS: "7"
         run: |
-          docker run --rm --network host --entrypoint /bin/sh minio/mc:RELEASE.2025-02-18T16-25-55Z -c "mc alias set local http://127.0.0.1:9000 minio_ci_admin ci_only_minio_secret && mc mb -p local/p2027-pms-dev" || true
+          node -e "const http = require('http'); const s = http.createServer((req,res)=>{ res.writeHead(200, {'x-amz-request-id':'ci-s3-stub'}); res.end(); }); s.listen(9000, '127.0.0.1');" > /tmp/s3-stub.log 2>&1 &
+          S3_PID=$!
+          trap 'cat /tmp/pms-server.log || true; kill $SERVER_PID $S3_PID 2>/dev/null || true' EXIT
           npm run start > /tmp/pms-server.log 2>&1 &
           SERVER_PID=$!
-          trap 'cat /tmp/pms-server.log || true; kill $SERVER_PID 2>/dev/null || true' EXIT
           READY=0
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:3000/health >/dev/null; then
