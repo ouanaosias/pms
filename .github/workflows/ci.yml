@@ -51,6 +51,13 @@ jobs:
           npm run db:migrate
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/008_monetization_billing.sql
 
+      - name: Seed sandbox reference, domain and auth data
+        run: |
+          for f in db/seeds/*.sql; do
+            echo "Seeding $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
+
       - name: Run guardrail tests
         run: |
           npm run test:rbac
