@@ -79,9 +79,62 @@ jobs:
           BILLING_WEBHOOK_SECRET: ${{ secrets.BILLING_WEBHOOK_SECRET || 'ci-billing-webhook-secret' }}
           BILLING_GRACE_DAYS: "7"
         run: |
-          node -e "const http = require('http'); const store = new Map(); const s = http.createServer((req,res)=>{ const key = req.url || '/'; if (req.method === 'PUT' || req.method === 'POST') { const chunks = []; req.on('data', c => chunks.push(c)); req.on('end', () => { store.set(key, Buffer.concat(chunks)); res.writeHead(200, {'etag':'\"ci-stub\"','x-amz-request-id':'ci-s3-stub'}); res.end(); }); return; } if (req.method === 'HEAD') { const buf = store.get(key); res.writeHead(200, {'content-length': buf ? buf.length : 0, 'etag':'\"ci-stub\"','x-amz-request-id':'ci-s3-stub'}); res.end(); return; } const buf = store.get(key) || Buffer.alloc(0); res.writeHead(200, {'content-length': buf.length, 'etag':'\"ci-stub\"','x-amz-request-id':'ci-s3-stub'}); res.end(buf); }); s.listen(9000, '127.0.0.1');" > /tmp/s3-stub.log 2>&1 &
+          cat <<'EOF' > /tmp/s3-stub.mjs
+import http from 'node:http';
+const store = new Map();
+const norm = (u) => (u || '/').split('?')[0];
+const server = http.createServer((req, res) => {
+  const key = norm(req.url);
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'PUT' || method === 'POST') {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      store.set(key, body);
+      console.error(`[s3-stub] ${method} ${key} (${body.length}B)`);
+      res.writeHead(200, { etag: '"ci-stub"', 'x-amz-request-id': 'ci-s3-stub' });
+      res.end();
+    });
+    return;
+  }
+  if (method === 'DELETE') {
+    store.delete(key);
+    res.writeHead(204, { 'x-amz-request-id': 'ci-s3-stub' });
+    res.end();
+    return;
+  }
+  if (method === 'HEAD') {
+    const exists = store.has(key);
+    const buf = store.get(key) || Buffer.alloc(0);
+    console.error(`[s3-stub] HEAD ${key} -> ${exists ? 200 : 404}`);
+    res.writeHead(exists ? 200 : 404, {
+      'content-length': buf.length,
+      etag: '"ci-stub"',
+      'x-amz-request-id': 'ci-s3-stub',
+    });
+    res.end();
+    return;
+  }
+  const buf = store.get(key);
+  console.error(`[s3-stub] ${method} ${key} -> ${buf ? buf.length + 'B' : 'MISS'}`);
+  if (!buf) {
+    res.writeHead(404, { 'x-amz-request-id': 'ci-s3-stub' });
+    res.end('<Error><Code>NoSuchKey</Code></Error>');
+    return;
+  }
+  res.writeHead(200, {
+    'content-length': buf.length,
+    etag: '"ci-stub"',
+    'x-amz-request-id': 'ci-s3-stub',
+  });
+  res.end(buf);
+});
+server.listen(9000, '127.0.0.1', () => console.error('[s3-stub] listening 127.0.0.1:9000'));
+EOF
+          node /tmp/s3-stub.mjs > /tmp/s3-stub.log 2>&1 &
           S3_PID=$!
-          trap 'cat /tmp/pms-server.log || true; kill $SERVER_PID $S3_PID 2>/dev/null || true' EXIT
+          trap 'cat /tmp/s3-stub.log || true; cat /tmp/pms-server.log || true; kill $SERVER_PID $S3_PID 2>/dev/null || true' EXIT
           npm run start > /tmp/pms-server.log 2>&1 &
           SERVER_PID=$!
           READY=0
