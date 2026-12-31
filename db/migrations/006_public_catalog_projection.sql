@@ -1,4 +1,6 @@
 -- db/migrations/006_public_catalog_projection.sql
+CREATE SCHEMA IF NOT EXISTS public_catalog;
+
 CREATE TABLE IF NOT EXISTS public_catalog.publication_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   slug text NOT NULL UNIQUE,
