@@ -79,14 +79,21 @@ jobs:
           BILLING_WEBHOOK_SECRET: ${{ secrets.BILLING_WEBHOOK_SECRET || 'ci-billing-webhook-secret' }}
           BILLING_GRACE_DAYS: "7"
         run: |
-          npm run test:api
           npm run start > /tmp/pms-server.log 2>&1 &
           SERVER_PID=$!
-          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          trap 'cat /tmp/pms-server.log || true; kill $SERVER_PID 2>/dev/null || true' EXIT
+          READY=0
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:3000/health >/dev/null; then
+              READY=1
               break
             fi
             sleep 1
           done
+          if [ "$READY" -ne 1 ]; then
+            echo "Server failed to become healthy on 127.0.0.1:3000"
+            cat /tmp/pms-server.log || true
+            exit 1
+          fi
+          npm run test:api
           npm run test:billing-e2e
