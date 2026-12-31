@@ -49,4 +49,10 @@ WHERE pub.is_public = TRUE
   AND pub.published_at IS NOT NULL
   AND p.status = 'active';
 
-GRANT SELECT ON public_catalog.v_public_catalog_items TO pms_public_reader;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pms_public_reader') THEN
+    GRANT SELECT ON public_catalog.v_public_catalog_items TO pms_public_reader;
+  END IF;
+END
+$$;
