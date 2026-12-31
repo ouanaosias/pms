@@ -79,7 +79,7 @@ jobs:
           BILLING_WEBHOOK_SECRET: ${{ secrets.BILLING_WEBHOOK_SECRET || 'ci-billing-webhook-secret' }}
           BILLING_GRACE_DAYS: "7"
         run: |
-          node -e "const http = require('http'); const s = http.createServer((req,res)=>{ res.writeHead(200, {'x-amz-request-id':'ci-s3-stub'}); res.end(); }); s.listen(9000, '127.0.0.1');" > /tmp/s3-stub.log 2>&1 &
+          node -e "const http = require('http'); const store = new Map(); const s = http.createServer((req,res)=>{ const key = req.url || '/'; if (req.method === 'PUT' || req.method === 'POST') { const chunks = []; req.on('data', c => chunks.push(c)); req.on('end', () => { store.set(key, Buffer.concat(chunks)); res.writeHead(200, {'etag':'\"ci-stub\"','x-amz-request-id':'ci-s3-stub'}); res.end(); }); return; } if (req.method === 'HEAD') { const buf = store.get(key); res.writeHead(200, {'content-length': buf ? buf.length : 0, 'etag':'\"ci-stub\"','x-amz-request-id':'ci-s3-stub'}); res.end(); return; } const buf = store.get(key) || Buffer.alloc(0); res.writeHead(200, {'content-length': buf.length, 'etag':'\"ci-stub\"','x-amz-request-id':'ci-s3-stub'}); res.end(buf); }); s.listen(9000, '127.0.0.1');" > /tmp/s3-stub.log 2>&1 &
           S3_PID=$!
           trap 'cat /tmp/pms-server.log || true; kill $SERVER_PID $S3_PID 2>/dev/null || true' EXIT
           npm run start > /tmp/pms-server.log 2>&1 &
