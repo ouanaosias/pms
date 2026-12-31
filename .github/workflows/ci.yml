@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: p2027_app
+          POSTGRES_PASSWORD: p2027_password
+          POSTGRES_DB: p2027_dev
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://p2027_app:p2027_password@127.0.0.1:5432/p2027_dev
+      REDIS_URL: redis://127.0.0.1:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Apply migrations
+        run: |
+          npm run db:migrate
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/008_monetization_billing.sql
+
+      - name: Run guardrail tests
+        run: |
+          npm run test:rbac
+          npm run test:lab-draft-guard
+          npm run test:lab-draft-machine
+          npm run test:portfolio-integrity
+          npm run test:i18n-multicurrency
+          npm run test:catalog-hierarchy-guard
+          npm run test:jwt-rotation
+
+      - name: Run E2E API and Billing tests
+        env:
+          BILLING_BASE_URL: http://127.0.0.1:3000
+          BILLING_WEBHOOK_SECRET: ${{ secrets.BILLING_WEBHOOK_SECRET || 'ci-billing-webhook-secret' }}
+          BILLING_GRACE_DAYS: "7"
+        run: |
+          npm run test:api
+          npm run start > /tmp/pms-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          npm run test:billing-e2e

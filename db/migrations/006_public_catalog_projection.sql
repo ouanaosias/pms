@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS public_catalog.publication_items (
   portfolio_item_id uuid REFERENCES public.portfolio_items(id) ON DELETE SET NULL,
   summary text,
   category text,
-  item_type text NOT NULL CHECK (item_type IN ('document', 'template', 'ui_navigation')),
+  item_type text NOT NULL CHECK (item_type IN ('document', 'template', 'ui_navigation', 'application', 'app_module')),
   mime_type text,
   file_size_bytes bigint CHECK (file_size_bytes IS NULL OR file_size_bytes >= 0),
   storage_key text CHECK (storage_key IS NULL OR storage_key LIKE 'catalog/%'),
@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS public_catalog.publication_items (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE OR REPLACE VIEW public_catalog.v_public_catalog_items AS
+DROP VIEW IF EXISTS public_catalog.v_public_catalog_items;
+
+CREATE VIEW public_catalog.v_public_catalog_items AS
 SELECT
   pub.id,
   pub.slug,
@@ -41,4 +43,9 @@ WHERE pub.is_public = TRUE
   AND pub.published_at IS NOT NULL
   AND p.status = 'active';
 
-GRANT SELECT ON public_catalog.v_public_catalog_items TO pms_public_reader;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pms_public_reader') THEN
+    GRANT SELECT ON public_catalog.v_public_catalog_items TO pms_public_reader;
+  END IF;
+END $$;

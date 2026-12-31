@@ -1,6 +1,7 @@
 import http from "node:http";
 import { checkHealth, pgPool, redisClient } from "./clients.js";
 import { config } from "./config.js";
+import { createBillingHandler } from "./routes/billing.js";
 import { renderPrometheusMetrics, withObservability } from "./observability/http.js";
 import { initOtel } from "./observability/otel.js";
 import { handleApiRoute } from "./routes/api.js";
@@ -14,6 +15,47 @@ initOtel();
 
 const { handlePublicCatalogRoute, handleAuthRegisterRoute } = createCatalogAndRegisterHandlers();
 
+
+const billingRedisAdapter = {
+  get: (key: string) => redisClient.get(key),
+  set: (key: string, value: string, _mode?: string, ttlSeconds?: number) =>
+    ttlSeconds ? redisClient.set(key, value, { EX: ttlSeconds }) : redisClient.set(key, value),
+  del: (...keys: string[]) => redisClient.del(keys),
+};
+
+const handleBillingRoute = createBillingHandler({
+  pgPool,
+  redis: billingRedisAdapter,
+  verifyJwt: async (req: http.IncomingMessage) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return null;
+    }
+    const token = authHeader.slice("Bearer ".length).trim();
+    const parts = token.split(".");
+    if (parts.length !== 3) {
+      return null;
+    }
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as {
+        sub?: string;
+        userId?: string;
+        org_unit_code?: string;
+        orgUnitCode?: string;
+      };
+      const userId = payload.userId ?? payload.sub;
+      if (!userId) return null;
+      return {
+        userId,
+        orgUnitCode: String(payload.orgUnitCode ?? payload.org_unit_code ?? "ORG_MZ").toUpperCase(),
+      };
+    } catch {
+      return null;
+    }
+  },
+  webhookSecret: process.env.BILLING_WEBHOOK_SECRET ?? "",
+  graceDays: Number(process.env.BILLING_GRACE_DAYS ?? "7") || 7,
+});
 const server = http.createServer(
   withObservability(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -21,7 +63,7 @@ const server = http.createServer(
     if (req.method === "GET" && url.pathname === "/metrics") {
       if (!metricsToken) {
         res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ error: "Forbidden", detail: "OBS_METRICS_TOKEN nÃƒÂ£o configurado." }));
+        res.end(JSON.stringify({ error: "Forbidden", detail: "OBS_METRICS_TOKEN nÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â£o configurado." }));
         return;
       }
       const authHeader = req.headers.authorization;
@@ -79,6 +121,9 @@ const server = http.createServer(
   if (await handleFilesRoute(req, res, url)) {
     return;
   }
+    if (await handleBillingRoute(req, res, url)) {
+      return;
+    }
 
     res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ error: "Not Found" }));
