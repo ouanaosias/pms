@@ -40,7 +40,7 @@ jobs:
         ports:
           - 9000:9000
         healthcheck:
-          test: ["CMD", "mc", "ready", "local"]
+          test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"]
           interval: 5s
           timeout: 5s
           retries: 10
